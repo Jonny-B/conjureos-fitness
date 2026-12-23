@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LocationSample } from "../bridge/location";
 import { simulate, type Sim } from "../features/cardio/simulate";
+import { button, mount, touch, unmount } from "../testing/screen";
 import type { CardioActual, Profile, Workout } from "../types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -57,6 +58,24 @@ describe("CardioPlayer without GPS permission", () => {
     await act(async () => void buttonWith("Enter distance by hand")!.click());
     expect(host.querySelector(".cardio-player")).not.toBeNull();
     expect(host.textContent).not.toContain("Can't get your location");
+  });
+});
+
+describe("the second tap of a double tap (bug hunt D8 L39)", () => {
+  it("does not finish the run the first one started", async () => {
+    const onFinish = vi.fn();
+    await mount(<CardioPlayer workout={WORKOUT} units="metric" onFinish={onFinish} onCancel={() => {}} />);
+    const unhurried = () => act(async () => void (await new Promise((r) => setTimeout(r, 320))));
+    await unhurried();
+    expect(await touch("Start")).toBe(true);
+    await touch("Finish");
+    await touch("Pause");
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(button("Pause")).toBeDefined();
+    await unhurried();
+    await touch("Finish");
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    await unmount();
   });
 });
 

@@ -2901,6 +2901,7 @@ button.home-card:hover {
   gap: 6px;
   align-items: center;
 }
+.set-rpe .chip { min-width: 44px; min-height: 44px; font-size: 15px; }
 .plate-calc { text-align: center; }
 .plate-breakdown { margin-top: 6px; }
 .plate-chip {

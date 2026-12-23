@@ -95,6 +95,19 @@ export async function tap(words: string | RegExp): Promise<void> {
   await settle();
 }
 
+/** Tap with a finger, which a keyboard's or a script's click is not; false when nothing answered. */
+export async function touch(words: string | RegExp): Promise<boolean> {
+  const b = button(words);
+  if (!b) throw new Error(`no button "${words}" in: ${text().slice(0, 400)}`);
+  let answered = false;
+  await act(async () => {
+    b.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    answered = b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  });
+  await settle();
+  return answered;
+}
+
 export const field = (label: string): HTMLInputElement => {
   const el = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
   if (!el) throw new Error(`no field "${label}" in: ${document.body.innerHTML.slice(0, 600)}`);

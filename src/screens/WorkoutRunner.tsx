@@ -47,6 +47,7 @@ import { HoldButton } from "../components/HoldButton";
 import { ChevronLeft } from "../components/icons";
 import { fmtClock } from "../features/units";
 import { useKeepCopy } from "../hooks/useKeepCopy";
+import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
 import { useWakeLock } from "../hooks/useWakeLock";
 
 // Shared workout helpers — used by both the Workouts library and the Plan tab's
@@ -113,6 +114,7 @@ export function WorkoutRunner({
   shown?: boolean;
 }) {
   const [view, setView] = useState<RunnerView>(() => saved?.stage ?? { screen: "overview" });
+  useNoDoubleTap(view.screen);
   const startedAtRef = useRef(saved?.startedAt ?? 0);
   const timedRef = useRef(saved?.timed ?? []);
   const aliveRef = useRef(true);
@@ -342,6 +344,7 @@ function StrengthPlayer({
   }, [going, steps, beep]);
   useWakeLock(going);
   useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current), !going);
+  useNoDoubleTap(`${player.index} ${stopwatchRunning(player, steps)} ${held} ${paused} ${asking} ${losing}`);
 
   const step = steps[player.index];
   const dur = countdownSec(step);

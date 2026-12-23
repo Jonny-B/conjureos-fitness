@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRepository } from "../data/repository";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
-import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount, until } from "../testing/screen";
+import { button, field, freshDevice, mount, settle, tap, text, touch, typeIn, unmount, until } from "../testing/screen";
 import type { Exercise, Plan, Workout, WorkoutSession } from "../types";
 import { WorkoutRunner } from "./WorkoutRunner";
 
@@ -288,6 +288,70 @@ describe("a timed effort that has run is not thrown away (bug hunt D8 M2)", () =
     await typeIn(field("Reps"), "8", true);
     await tap(/^Pause/);
     expect(text()).toContain("The set you are on is saved when you tap Done set");
+  });
+});
+
+describe("the second tap of a double tap (bug hunt D8 L39)", () => {
+  const unhurried = () => act(async () => void (await new Promise((r) => setTimeout(r, 320))));
+
+  it("does not reach the button that takes the first one's place", async () => {
+    const set = { reps: 10, durationSec: null, restSec: 60 };
+    await show(circuit(["Squats", [set, set]], ["Plank", [timed(30)]]));
+    await unhurried();
+    expect(await touch("Start workout")).toBe(true);
+    expect(await touch("Done set")).toBe(false);
+    expect(text()).toContain("Set 1 of 2");
+
+    await unhurried();
+    expect(await touch("Done set")).toBe(true);
+    expect(text()).toContain("REST");
+    for (const next of ["Skip", /^Pause$/]) expect(await touch(next)).toBe(false);
+    expect(text()).toContain("REST");
+    expect(button("Resume")).toBeUndefined();
+
+    await unhurried();
+    await touch(/^Pause$/);
+    await touch("Resume");
+    expect(button("Resume")).toBeDefined();
+    await unhurried();
+    await touch("Resume");
+    expect(button("Resume")).toBeUndefined();
+
+    await unhurried();
+    await touch("Skip");
+    await touch("Done set");
+    expect(text()).toContain("Set 2 of 2");
+  });
+
+  it("does not stop a stopwatch the first one started, or save what the last set opened", async () => {
+    useClock();
+    await show(MILE, MILE_TEST);
+    await tap("Start workout");
+    await unhurried();
+    await touch(/^Start$/);
+    await pass(5);
+    await touch("Finish");
+    expect(button("Reset")).toBeDefined(); // it is running
+    await unhurried();
+    await touch("Finish");
+    expect(text()).toContain("Choose a set");
+    await touch("Continue");
+    expect(text()).toContain("Choose a set");
+    await unhurried();
+    await touch("Continue");
+    expect(text()).toContain("Calories burned");
+  });
+
+  it("is not a keyboard's, or one on the tab bar", async () => {
+    await show(PRESS);
+    await unhurried();
+    await touch("Start workout");
+    await tap("Done set");
+    expect(text()).toContain("Set 2 of 2");
+    const nav = document.body.appendChild(document.createElement("nav"));
+    nav.innerHTML = "<button>Home</button>";
+    expect(await touch("Home")).toBe(true);
+    nav.remove();
   });
 });
 

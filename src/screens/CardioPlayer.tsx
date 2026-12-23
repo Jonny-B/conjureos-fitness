@@ -6,6 +6,7 @@ import type { Track } from "../features/cardio/track";
 import { ManualCardioEntry } from "../components/ManualCardioEntry";
 import { AskFirst } from "../components/AskFirst";
 import { useKeepCopy } from "../hooks/useKeepCopy";
+import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
 import { ChevronLeft } from "../components/icons";
 
 interface Props {
@@ -27,6 +28,7 @@ export function CardioPlayer({ workout, units, onFinish, onCancel, saved, onKeep
   const [started, setStarted] = useState(Boolean(saved));
   const [asking, setAsking] = useState(false);
   useKeepCopy(started ? String(state.running) : null, () => onKeep?.(track()), !state.running);
+  useNoDoubleTap(`${started} ${state.running} ${manual} ${asking}`);
   const end = () => (started ? setAsking(true) : onCancel());
   const ride = workout.kind === "bike";
   const splits = units === "imperial" ? state.mileSplits : state.splits;
