@@ -42,8 +42,9 @@ answer.
   app to show its agreement, the agreement to keep health data comes first if
   it is not in place, and the Chat sheet follows it. Settings, under Privacy,
   has Allow and Withdraw for Chat.
-- **Answers come from this device.** Conjure Fitness keeps its data in its own
-  local store (no shared backend), so another device may answer differently.
+- **Answers come from this device's copy.** Devices on one account exchange what
+  they hold through a synced file (no shared backend), so another device may
+  answer differently until it has synced.
 - **Wearable workouts are not included.** Sessions synced from Apple Health or
   Health Connect are left out of the read actions. Conjure Health reads Apple
   Health itself, so including them would count those workouts twice.
