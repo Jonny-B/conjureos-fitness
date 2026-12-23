@@ -60,7 +60,6 @@ export function PlanScreen({
   onRun,
   onAskCoach,
   onEditPlan,
-  onRebuildPlan,
   onEditWorkouts,
   onStartPlan,
   nonce = 0,
@@ -75,8 +74,6 @@ export function PlanScreen({
   onAskCoach: (question: string) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
-  /** Edit plan, opened on this one's answers. */
-  onRebuildPlan: (plan: Plan) => void;
   /** Edit just the workouts/sets — opens the program editor. */
   onEditWorkouts: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
@@ -92,7 +89,7 @@ export function PlanScreen({
 
   return (
     <div className="plan-screen">
-      {plan && <StillTrueCard plan={plan} onPlanChange={onPlanChange} onRebuild={onRebuildPlan} />}
+      {plan && <StillTrueCard plan={plan} onPlanChange={onPlanChange} />}
       {plan && ruledOut && (
         <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />
       )}
@@ -332,6 +329,7 @@ function ProgramSection({
   const cur = currentGroup(program);
   const evaluating = isEvaluationGroup(program, cur);
   const waits = (pw: ProgramWorkout) => ruledOut?.waiting.has(pw.id) === true;
+  const whyWaits = ruledOut?.noWorkouts ? ON_HOLD : WAITS;
   const groupWorkouts = workoutsInGroup(program, cur);
   const doneCount = groupWorkouts.filter((w) => w.completedAt != null).length;
   const complete = isGroupComplete(program, cur);
@@ -399,7 +397,7 @@ function ProgramSection({
               </li>
             ))}
           </ul>
-          {nextEval && waits(nextEval) && <p className="muted small">{WAITS}</p>}
+          {nextEval && waits(nextEval) && <p className="muted small">{whyWaits}</p>}
           {nextEval && !waits(nextEval) && (
             <>
               <button className="btn primary block" onClick={() => onStart(nextEval)}>
@@ -476,7 +474,7 @@ function ProgramSection({
                       {metaLine(pw.workout)}
                       {provisional && <span className="provisional-tag"> · provisional</span>}
                     </div>
-                    {waits(pw) && <div className="workout-summary">{WAITS}</div>}
+                    {waits(pw) && <div className="workout-summary">{whyWaits}</div>}
                   </div>
                   {!waits(pw) && (
                     <span className="workout-play" aria-hidden>
@@ -500,7 +498,7 @@ function ProgramSection({
         {complete ? " — nice work." : ""}
       </div>
 
-      {complete && ruledOut && (
+      {complete && ruledOut && !ruledOut.noWorkouts && (
         <p className="muted small">Your next group of workouts waits for your OK at the top of this page.</p>
       )}
       {complete && !ruledOut && (
@@ -538,6 +536,7 @@ function ProgramSection({
 }
 
 const WAITS = "Waiting for your OK at the top of this page.";
+const ON_HOLD = "On hold because of your safety answers. The top of this page says what to do.";
 
 // ── Manual evaluation entry ────────────────────────────────────────────
 

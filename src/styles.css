@@ -2416,6 +2416,7 @@ html.modal-open .screen {
   gap: 10px;
   margin-top: 4px;
 }
+.disclaimer-actions .btn { min-height: 44px; }
 /* "Try again" under the not-saved withdrawal notice: its own width, not the
    column's, and a 44px target. */
 .withdraw-retry {
@@ -2732,6 +2733,7 @@ button.home-card:hover {
 }
 .wizard-nav .btn {
   white-space: nowrap;
+  min-height: 44px;
 }
 .wizard-nav .btn.primary,
 .wizard-nav .btn:only-child {
@@ -3145,6 +3147,7 @@ input[type="date"].text-input {
 .reset-btn {
   flex: 0 0 auto;
   min-width: 96px;
+  min-height: 44px;
   padding: 6px 10px;
   font-size: 12px;
 }
@@ -3446,6 +3449,13 @@ input[type="date"].text-input {
   gap: 12px;
 }
 .coach-unanswered .link-btn { flex: none; min-height: 44px; }
+/* What they wrote belongs in their plan's safety answers. */
+.not-in-plan { flex: none; font-size: 14px; }
+.not-in-plan strong { color: var(--text); }
+.not-in-plan p { margin: 4px 0 0; }
+.not-in-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.not-in-plan-actions .btn { min-height: 44px; }
+.not-in-plan-actions .link-btn { min-height: 44px; }
 /* Red-flag words: read this before anything goes to the coach. */
 .stop-notice { flex: none; margin: 8px 0 12px; font-size: 14px; scroll-margin-top: 8px; }
 .stop-notice:focus { outline: none; }
@@ -3485,6 +3495,8 @@ input[type="date"].text-input {
   gap: 8px;
 }
 .coach-proposal-actions .link-btn { min-height: 44px; padding: 6px 10px; margin-left: -10px; }
+.coach-proposal-actions .btn { min-height: 44px; }
+.age-same { min-height: 44px; }
 .coach-input-row {
   display: flex;
   gap: 8px;

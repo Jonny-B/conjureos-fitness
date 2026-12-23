@@ -33,6 +33,8 @@ import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { workoutSurfaceHidden } from "./features/safety/intakeGate";
+import { ruledOutIn } from "./features/plan/refit";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -134,6 +136,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -482,13 +486,25 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from `from`. */
-  const editPlan = useCallback((from: Plan) => {
+  /** Open the wizard in edit mode, prefilled from the plan. */
+  const editPlan = useCallback(() => {
+    if (!plan) return;
     leaveRunner();
     setSettingsOpen(false);
-    setPlanEditor(from);
+    setAtAnswers(false);
+    setPlanEditor(plan);
     setPlanWizardOpen(true);
-  }, [leaveRunner]);
+  }, [leaveRunner, plan]);
+
+  /** From something they told the coach: to the safety answers of the plan, or of
+   *  a new one. What was asked or answered there is not sent again on the way back. */
+  const openPlanAnswers = useCallback(() => {
+    setCheckinOpen(false);
+    setCoachInitialPrompt(null);
+    if (plan) editPlan();
+    else startNewPlan();
+    setAtAnswers(true);
+  }, [plan, editPlan, startNewPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -559,6 +575,7 @@ export function App() {
         onPlanChange={setPlan}
         onExit={closeRun}
         onEditWorkouts={() => openSettings("program")}
+        onEditPlan={openPlanAnswers}
       />
     </main>
   );
@@ -573,6 +590,7 @@ export function App() {
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -585,7 +603,7 @@ export function App() {
     );
   }
 
-  const loggingOnly = plan?.mode === "logging_only";
+  const loggingOnly = plan != null && workoutSurfaceHidden(plan);
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
@@ -669,6 +687,7 @@ export function App() {
           <UnfinishedCard
             unfinished={unfinished}
             live={run != null && isLive(unfinished)}
+            onHold={loggingOnly || !!ruledOutIn(plan)?.waiting.has(unfinished.run.programWorkoutId ?? "")}
             units={units}
             onResume={resumeRun}
             onDiscard={() => askDiscard()}
@@ -716,8 +735,7 @@ export function App() {
             onPlanChange={setPlan}
             onRun={openWorkout}
             onAskCoach={openCoach}
-            onEditPlan={() => plan && editPlan(plan)}
-            onRebuildPlan={editPlan}
+            onEditPlan={editPlan}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />
@@ -731,7 +749,7 @@ export function App() {
             onMutated={() => setNonce((n) => n + 1)}
           />
         ) : tab === "coach" && COACH_AND_WORKOUTS_ENABLED ? (
-          <CoachScreen onPlanChange={setPlan} initialPrompt={coachInitialPrompt} />
+          <CoachScreen plan={plan} onPlanChange={setPlan} onEditPlan={openPlanAnswers} initialPrompt={coachInitialPrompt} />
         ) : NUTRITION_ENABLED ? (
           diaryScreen
         ) : (
@@ -794,6 +812,7 @@ export function App() {
             setNonce((n) => n + 1);
           }}
           onPlanChange={setPlan}
+          onEditPlan={openPlanAnswers}
         />
       )}
 
@@ -806,6 +825,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveGoals}
           onPlanChange={setPlan}
+          onEditPlan={editPlan}
           onDataCleared={() => {
             // Clearing the workout history takes the one in progress with it.
             if (!readUnfinished()) closeRun();

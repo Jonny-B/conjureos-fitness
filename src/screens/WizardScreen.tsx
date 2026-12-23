@@ -15,6 +15,8 @@ import type {
 } from "../types";
 import { INJURY_REGIONS } from "../features/safety/injuryExclusions";
 import { requiresLoggingOnly, resolveSafeMode } from "../features/safety/intakeGate";
+import { alsoTold, notInPlan, toldSafety } from "../features/safety/toldSafety";
+import { toldAsIf } from "../components/NotInPlan";
 import { activityForDaysPerWeek, daysPerWeekForActivity, deriveDirection, recommendGoals } from "../features/goals";
 import { fmtSeconds } from "../features/units";
 import { shiftDate, todayISO } from "../features/diary";
@@ -64,6 +66,8 @@ interface Props {
    * workout progress, recompute calories). Absent → create mode as before.
    */
   editPlan?: Plan | null;
+  /** Edit mode: open on the safety answers, which is what they came to change. */
+  atAnswers?: boolean;
   /** Commit an in-place modification (edit mode, non-forking change). */
   onModify?: (body: WizardBody, patch: PlanEdit) => void;
 }
@@ -118,11 +122,11 @@ const EATER_ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
  * plan or patches the existing one — which is why edit mode needs `onModify`
  * alongside `onComplete`.
  */
-export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, onModify }: Props) {
+export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, atAnswers, onModify }: Props) {
   const editMode = !!editPlan;
   // In edit mode the liability was already acked on the original plan, so skip
   // the disclaimer gate and open on the first real question.
-  const [step, setStep] = useState<Step>(editMode ? "mode" : "disclaimer");
+  const [step, setStep] = useState<Step>(editMode ? (atAnswers ? "safety" : "mode") : "disclaimer");
 
   // Step 1 — mode + free-text goal prefill from the plan being edited.
   const [weeklyExerciseDays, setWeeklyExerciseDays] = useState<number>(editPlan?.weeklyExerciseDays ?? 0);
@@ -193,6 +197,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [stage, setStage] = useState<PlanStage | null>(null);
   const [tweakOpen, setTweakOpen] = useState(false);
   const [tweakText, setTweakText] = useState("");
+  /** Every tweak asked for so far. */
+  const [tweaks, setTweaks] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   // "Rebuild workouts" (program-only retry when the goals are AI but the
   // workouts fell back to the starter template).
@@ -237,6 +243,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     injuries: [...injuries],
     activityLevel: effectiveActivity,
   };
+  // What they wrote about their body that is not ticked, here and in a tweak.
+  const tweaked = notInPlan(toldSafety(`${tweaks}\n${tweakText}`), { safety: intake });
+  const wrote = alsoTold(notInPlan(toldSafety(goalText), { safety: intake }), tweaked);
   const gated = requiresLoggingOnly(intake);
   const effectiveMode = resolveSafeMode(mode, intake);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -457,7 +466,15 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <SexField sex={sex} onChange={setSex} optional={!tracksFood} />
           </div>
           {age == null && (
-            <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
+            <>
+              <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
+              {/* Kept from before it was noted who gave it: theirs only if they say so. */}
+              {editMode && profile && (
+                <button type="button" className="btn age-same" onClick={() => setAge(profile.age)}>
+                  I’m {profile.age}
+                </button>
+              )}
+            </>
           )}
 
           {tracksFood && (
@@ -531,6 +548,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                   : "Based on your answers we'll keep this to food & habit tracking. Talk to your doctor before adding exercise."}
               </span>
             </div>
+          )}
+
+          {wrote && (
+            <p className="notice" role="status">
+              You wrote something about this in your own words. If {toldAsIf(wrote)}, tick it here: the plan is built on
+              these answers.
+            </p>
           )}
 
           <div className="wizard-nav">
@@ -812,6 +836,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     className="btn block"
                     onClick={() => {
                       setTweakOpen(false);
+                      setTweaks((all) => `${all}\n${tweakText}`);
                       void runPreview(tweakText.trim());
                       setTweakText("");
                     }}
@@ -819,6 +844,16 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     Regenerate
                   </button>
                 </label>
+              )}
+
+              {tweaked && (
+                <div className="notice not-in-plan" role="status">
+                  <strong>Your plan does not know this yet</strong>
+                  <p>If {toldAsIf(tweaked)}, say so under About you. The plan is built on those answers.</p>
+                  <div className="not-in-plan-actions">
+                    <button className="btn" onClick={() => setStep("safety")}>Change my answers</button>
+                  </div>
+                </div>
               )}
 
               <div className="notice notice-soft disclaimer-inline">

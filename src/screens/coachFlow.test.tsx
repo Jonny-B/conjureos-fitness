@@ -166,7 +166,7 @@ const chat = () => JSON.parse(files["coach-chat.json"] ?? "[]") as { role: strin
 
 async function openCoach(onPlanChange: (p: Plan) => void = () => {}, initialPrompt?: string) {
   const { CoachScreen } = await import("./CoachScreen");
-  await render(<CoachScreen onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
+  await render(<CoachScreen plan={null} onEditPlan={() => {}} onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
 }
 const leave = () => render(<div />);
 
@@ -283,6 +283,43 @@ describe("red-flag words (F9)", () => {
     const notice = container.querySelector("[role='alert']")!;
     expect(seen).toContain(notice);
     expect(document.activeElement).toBe(notice);
+  });
+
+  it("once read, it does not come back for more of the same; the chest stops every time (review 2 S2)", async () => {
+    complete.mockResolvedValue("Did it pass?");
+    await openCoach();
+    const write = async (words: string) => {
+      type(draft(), words);
+      await tap("Send");
+    };
+    const notice = () => container.querySelector("[role='alert']");
+    await write("I got dizzy after set 3");
+    expect(notice()).toBeTruthy();
+    await tap("Send it to the coach");
+    for (const more of ["Yes it passed. That's probably why I got dizzy", "No, just the dizziness", "Should I see a doctor about the dizziness?"]) {
+      await write(more);
+      expect(notice(), more).toBeNull();
+    }
+    expect(complete).toHaveBeenCalledTimes(4);
+
+    await write("I threw up, and I'm still dizzy"); // something new beside it
+    expect(notice()).toBeTruthy();
+    await tap("Send it to the coach");
+    for (const urgent of ["my chest hurts", "my chest still hurts", "I can't breathe", "I nearly fainted", "my heart is racing while I sit here"]) {
+      await write(urgent);
+      expect(notice(), urgent).toBeTruthy();
+      await tap("Send it to the coach");
+    }
+
+    // An hour on, or another visit: it is told again.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    await write("dizzy again");
+    now.mockRestore();
+    expect(notice()).toBeTruthy();
+    await leave();
+    await openCoach();
+    await write("so dizzy");
+    expect(notice()).toBeTruthy();
   });
 
   it("asking the last question again closes the notice and keeps the words (S4)", async () => {

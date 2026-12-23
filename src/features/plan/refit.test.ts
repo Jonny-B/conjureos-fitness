@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Benchmark, Plan, ProgramWorkout, SafetyIntake, Workout } from "../../types";
 import { INJURY_REGIONS } from "../safety/injuryExclusions";
-import { refitPlan } from "./refit";
+import { refitPlan, ruledOutIn } from "./refit";
 import { validateProgram } from "./validate";
 
 const SAFETY: SafetyIntake = { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [], activityLevel: "moderate" };
@@ -83,6 +83,17 @@ describe("refitPlan", () => {
     expect(r.program!.workouts[0]!.workout.exercises[0]).toMatchObject({ name: "Bodyweight Squats", sets: [{ reps: 20 }] });
     expect(r.program!.workouts[0]!.workout.exercises[0]!.notes).toBeUndefined();
     expect(r.goals).toBe(now.goals);
+  });
+
+  it("leaves a note that says how to do it, and holds no workout for it (review 2 S1)", () => {
+    const day = w("w9", "Full Body", ["Glute Bridge", "Dumbbell Bench Press", "Side Plank", "Step Touch"]);
+    const notes = ["Press up through your heels, squeeze at the top", "Shoulders back, press straight up", "Raise your hips and hold", "Low impact, no hopping"];
+    day.exercises.forEach((e, i) => (e.notes = notes[i]!));
+    const program = { workouts: [{ id: "t9", workout: day, group: 2 }], benchmarks: [bench("b", "glute-bridge", "Glute Bridge")], analysisCursor: 0 };
+    for (const injuries of [["shoulder"], ["elbow"], ["ankle"], ["knee"]]) {
+      expect(ruledOutIn({ ...PLAN, goals: [], safety: { ...SAFETY, injuries }, program }), injuries[0]).toBeNull();
+      expect(validateProgram(program, "get_fit", injuries), injuries[0]).toEqual([]);
+    }
   });
 
   it("does not offer a hip the hip thrust's own movement (nit 2)", () => {

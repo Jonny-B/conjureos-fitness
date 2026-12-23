@@ -37,7 +37,7 @@ const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises
 
 const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
 
-const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury.`;
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -75,7 +75,7 @@ ONLY AFTER the user answers a proposal, apply the change with ONE block:
 - Plan-level (their goal weight${NUTRITION_ENABLED ? ", daily calorie target," : ""} or plan end date): <planchange>${PLAN_CHANGE_SHAPE}</planchange>. You CAN change these now${NUTRITION_ENABLED ? " — changing goal weight also recomputes their calorie target" : ""}. goalWeightKg is in KILOGRAMS (convert if they speak in lb).
 The app validates + applies whichever block(s) you include, and tells them what was changed and what could not be. If they decline, leave things and say so warmly. Ask AT MOST ONE follow-up <propose> before you apply or drop it. Never mention these tags.
 
-MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too. Never mention this tag.
+MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too, but it does not change what their plan rules out: for an injury, a pregnancy or a heart condition the SAFETY rule above still holds. Never mention this tag.
 Keep replies short (2-5 sentences) unless they ask for detail. Write plain text: the app shows no markdown, so no asterisks, headings or tables.`;
 
 /**
@@ -88,6 +88,11 @@ Keep replies short (2-5 sentences) unless they ask for detail. Write plain text:
 function keep(collecting: number): void {
   if (!stillCollecting(collecting)) throw new AiNotAgreedError("withdrawn");
 }
+
+/** Under a check-in nobody read. */
+const NOT_READ = "Your check-in is saved. The coach could not be reached, so it has not read it.";
+/** The AI answered, but not in a way the app can read or show. */
+const NO_ANSWER = "Your check-in is saved. The coach's answer did not come through.";
 
 const metricsFrom = (answers: CoachAnswer[]): CoachMetric[] => {
   const now = new Date().toISOString();
@@ -123,9 +128,10 @@ export async function evaluateCheckin(
 
   if (!isAiAvailable()) {
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: NOT_READ, fromApp: true };
   }
 
+  let answered = false;
   try {
     const raw = await completeUnderAgreement({
       system: EVAL_SYSTEM,
@@ -138,11 +144,11 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
+    answered = true;
     const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
       typeof v === "string" ? withoutMarkdown(v) : v,
     ) as Record<string, unknown>;
-    const reply =
-      typeof o.reply === "string" && o.reply.trim() ? o.reply.trim() : "Logged — thanks for checking in.";
+    const reply = typeof o.reply === "string" ? o.reply.trim() : "";
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
@@ -167,13 +173,13 @@ export async function evaluateCheckin(
       metrics,
       events: [{ at, kind: eventKind, text: eventText }],
     });
-    return { reply, ...(change ? { change } : {}) };
+    return { ...(reply ? { reply } : { reply: NO_ANSWER, fromApp: true }), ...(change ? { change } : {}) };
   } catch (err) {
     // Withdrawn since the check-in was submitted: not even the check-in.
     if (isAiNotAgreed(err)) throw err;
     keep(collecting);
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: answered ? NO_ANSWER : NOT_READ, fromApp: true };
   }
 }
 
@@ -269,7 +275,7 @@ function parsePlanChange(raw: string): CoachPlanChange | null {
     return Number.isFinite(n) ? n : undefined;
   };
   const change: CoachPlanChange = {
-    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "Updated your plan",
+    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "A change to your plan",
   };
   const gw = numOf(o.goalWeightKg);
   if (gw != null) change.goalWeightKg = gw;

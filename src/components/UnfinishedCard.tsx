@@ -6,6 +6,7 @@ import { startedAgo, whatIsDone, type Unfinished } from "../features/unfinished"
 export function UnfinishedCard({
   unfinished,
   live,
+  onHold,
   units,
   onResume,
   onDiscard,
@@ -13,6 +14,8 @@ export function UnfinishedCard({
   unfinished: Unfinished;
   /** Still going behind the tabs: a run being recorded, a stopwatch counting. */
   live: boolean;
+  /** Their safety answers rule it out by now. It still opens, or what they did could not be saved. */
+  onHold: boolean;
   units: Profile["units"];
   onResume: () => void;
   onDiscard: () => void;
@@ -33,6 +36,9 @@ export function UnfinishedCard({
         Started {startedAgo(startedAt, Math.max(now, startedAt))}
         {done && `, ${done} done`}
       </p>
+      {onHold && !over && (
+        <p className="small">This does not fit your safety answers any more. Open it only to save what you did.</p>
+      )}
       <div className="unfinished-actions">
         <button className="btn primary" onClick={onResume}>
           Resume

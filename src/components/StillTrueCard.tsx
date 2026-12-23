@@ -1,70 +1,71 @@
 import { useEffect, useState } from "react";
 import type { Plan, SafetyIntake } from "../types";
 import { droppedAnswers, type DroppedAnswers } from "../features/plan/droppedAnswers";
-import { saveSafety } from "../features/plan/planService";
+import { saveSafetyAnswer } from "../features/plan/planService";
 import { injuryName } from "../features/safety/injuryExclusions";
-import { requiresLoggingOnly } from "../features/safety/intakeGate";
 
-type Question = { ask: string; yes: (s: DroppedAnswers) => DroppedAnswers };
-
-const NONE: DroppedAnswers = { injuries: [], pregnant: false, cardiacFlag: false };
-
-function questionsFor(had: DroppedAnswers): Question[] {
-  return [
-    ...had.injuries.map((id) => ({
-      ask: `Is your ${injuryName(id)} still something to work around?`,
-      yes: (s: DroppedAnswers) => ({ ...s, injuries: [...s.injuries, id] }),
-    })),
-    ...(had.pregnant ? [{ ask: "Are you pregnant or recently postpartum?", yes: (s: DroppedAnswers) => ({ ...s, pregnant: true }) }] : []),
-    ...(had.cardiacFlag
-      ? [{
-          ask: "Do you have a heart condition, or has a doctor told you to be careful with exercise?",
-          yes: (s: DroppedAnswers) => ({ ...s, cardiacFlag: true }),
-        }]
-      : []),
-  ];
+interface Question {
+  ask: string;
+  yes: (s: SafetyIntake) => SafetyIntake;
+  /** What is left to ask once this one is answered. */
+  rest?: DroppedAnswers;
 }
 
-/** Asks, once, about safety answers an older version may have dropped. */
+/** The first thing to ask about, or null when there is nothing left. */
+function firstQuestion(open: DroppedAnswers | null): Question | null {
+  if (!open) return null;
+  const left = (rest: DroppedAnswers) => (rest.injuries.length || rest.pregnant || rest.cardiacFlag ? rest : undefined);
+  const [id, ...others] = open.injuries;
+  if (id)
+    return {
+      ask: `Is your ${injuryName(id)} still something to work around?`,
+      yes: (s) => ({ ...s, injuries: [...new Set([...(s?.injuries ?? []), id])] }),
+      rest: left({ ...open, injuries: others }),
+    };
+  if (open.pregnant)
+    return {
+      ask: "Are you pregnant or recently postpartum?",
+      yes: (s) => ({ ...s, pregnant: true }),
+      rest: left({ ...open, pregnant: false }),
+    };
+  if (open.cardiacFlag)
+    return {
+      ask: "Do you have a heart condition, or has a doctor told you to be careful with exercise?",
+      yes: (s) => ({ ...s, cardiacFlag: true }),
+    };
+  return null;
+}
+
+/** Asks, once, about safety answers an older version may have dropped. Each
+ *  answer is saved when it is tapped. */
 export function StillTrueCard({
   plan,
   onPlanChange,
-  onRebuild,
 }: {
   plan: Plan;
   onPlanChange: (plan: Plan | null) => void;
-  /** An answer that means a plan without workouts: Edit plan, with it filled in. */
-  onRebuild: (plan: Plan) => void;
 }) {
-  const [questions, setQuestions] = useState<Question[]>([]);
-  const [at, setAt] = useState(0);
-  const [said, setSaid] = useState(NONE);
-  const [rebuild, setRebuild] = useState<Plan | null>(null);
+  const [open, setOpen] = useState<DroppedAnswers | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    setAt(0);
-    setSaid(NONE);
-    setRebuild(null);
-    void droppedAnswers(plan).then((had) => alive && setQuestions(had ? questionsFor(had) : []));
+    void droppedAnswers(plan).then((had) => alive && setOpen(had));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a tick in the plan does not start the questions again
-  }, [plan.id, plan.safetyAsked]);
+  }, [plan.id, plan.safetyAsked, plan.safetyOpen]);
 
-  const question = questions[at];
+  const question = firstQuestion(open);
   if (!question) return null;
 
-  const answer = async (next: DroppedAnswers) => {
-    setSaid(next);
-    if (at + 1 < questions.length) return setAt(at + 1);
-    const safety: SafetyIntake = { ...plan.safety, ...next };
-    if (requiresLoggingOnly(safety) && plan.program) return setRebuild({ ...plan, safety });
+  const answer = async (put: Question["yes"]) => {
     setBusy(true);
     try {
-      onPlanChange(await saveSafety(plan, safety));
+      const next = await saveSafetyAnswer(plan, put, question.rest);
+      setOpen(question.rest ?? null);
+      onPlanChange(next);
     } finally {
       setBusy(false);
     }
@@ -72,36 +73,19 @@ export function StillTrueCard({
 
   return (
     <section className="home-card ruled-out-card" aria-label="A question about your plan">
-      {rebuild ? (
-        <>
-          <h2>Then your plan needs to change</h2>
-          <p className="muted small">
-            With that answer the app gives you a plan without workouts, to be safe. Build your plan again to get it. The
-            workouts you did are kept.
-          </p>
-          <div className="unfinished-actions">
-            <button className="btn primary" onClick={() => onRebuild(rebuild)}>
-              Edit my plan
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <h2>{question.ask}</h2>
-          <p className="muted small">
-            An earlier plan had this and this one does not. The app may have dropped it when your plan was changed, so we
-            ask once.
-          </p>
-          <div className="unfinished-actions">
-            <button className="btn" disabled={busy} onClick={() => void answer(question.yes(said))}>
-              Yes
-            </button>
-            <button className="btn" disabled={busy} onClick={() => void answer(said)}>
-              No
-            </button>
-          </div>
-        </>
-      )}
+      <h2>{question.ask}</h2>
+      <p className="muted small">
+        An earlier plan had this and this one does not. The app may have dropped it when your plan was changed, so we ask
+        once.
+      </p>
+      <div className="unfinished-actions">
+        <button className="btn" disabled={busy} onClick={() => void answer(question.yes)}>
+          Yes
+        </button>
+        <button className="btn" disabled={busy} onClick={() => void answer((s) => s)}>
+          No
+        </button>
+      </div>
     </section>
   );
 }

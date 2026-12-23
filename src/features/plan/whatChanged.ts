@@ -35,7 +35,9 @@ function setChanges(was: ExerciseSet[], now: ExerciseSet[], units: Units): strin
   };
   const reps = differs((s) => (s.reps != null ? String(s.reps) : null));
   const weight = differs((s) => (s.weightKg ? fmtLift(s.weightKg, units) : null));
-  const rest = differs((s) => fmtSeconds(s.restSec));
+  // "60s to 90s", not "60s to 1:30": both sides in one form.
+  const short = [...was, ...now].some((s) => s.restSec < 90);
+  const rest = differs((s) => (short ? `${Math.round(s.restSec)}s` : fmtSeconds(s.restSec)));
   return [
     reps && `${reps[0]} to ${reps[1]} reps`,
     weight && `${weight[0] || "no added weight"} to ${weight[1] || "no added weight"}`,

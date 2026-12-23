@@ -234,7 +234,9 @@ export async function recordHealthConsent(): Promise<boolean> {
   const withdrew = session === "withdrawn";
   session = "granted";
   const mine = ++decisions;
-  if (before === "unread" && !withdrew) {
+  const unread = before === "unread";
+  before = "none"; // answered here: a withdrawal after this is not a first visit's question
+  if (unread && !withdrew) {
     const file = await readFile();
     if (mine !== decisions) return false;
     if (file && current(file.raw)) return true;
@@ -279,6 +281,7 @@ export type WithdrawalSaved = "saved" | "not_saved" | "chat_not_saved";
  */
 export async function withdrawHealthConsent(): Promise<WithdrawalSaved> {
   session = "withdrawn";
+  before = "none";
   decisions++;
   // Reports "withdrawn" and holds Chat for the session before it writes.
   const chat = withdrawChatAgreement();

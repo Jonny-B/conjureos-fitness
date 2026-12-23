@@ -15,7 +15,7 @@ export function RuledOutCard({
   plan: Plan;
   ruledOut: RuledOut;
   onPlanChange: (plan: Plan | null) => void;
-  /** Where injuries are changed. */
+  /** Where safety answers are changed. */
   onEditPlan?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -29,6 +29,24 @@ export function RuledOutCard({
       setBusy(false);
     }
   };
+
+  if (ruledOut.noWorkouts)
+    return (
+      <section className="home-card ruled-out-card" aria-label="Changes for your safety answers">
+        <h2>Your plan needs to change</h2>
+        <p className="muted small">
+          With your safety answers the app gives you a plan without workouts, to be safe, and this plan has them. Build
+          your plan again to get it. The workouts you did are kept.
+        </p>
+        {onEditPlan && (
+          <div className="unfinished-actions">
+            <button className="btn primary" onClick={onEditPlan}>
+              Edit my plan
+            </button>
+          </div>
+        )}
+      </section>
+    );
 
   return (
     <section className="home-card ruled-out-card" aria-label="Changes for your injuries">

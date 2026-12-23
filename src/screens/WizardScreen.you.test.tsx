@@ -60,6 +60,16 @@ describe("age and sex", () => {
     expect(field("Weight").value).toBe("82");
   });
 
+  it("someone who is 30 says so with one tap (review 2 nit 5)", async () => {
+    await open({ ...DEFAULT_PROFILE, weightKg: 82 });
+    expect(button("Continue")!.disabled).toBe(true);
+    await tap("I’m 30");
+    expect(field("Age").value).toBe("30");
+    expect(button("I’m 30")).toBeUndefined();
+    const profile = mergeBodyIntoProfile(DEFAULT_PROFILE, await save());
+    expect(isGiven(profile, "age")).toBe(true);
+  });
+
   it("are kept, 30 and female too, once someone gave them", async () => {
     await open(null);
     await typeIn(field("Age"), "30");

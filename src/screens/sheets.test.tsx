@@ -52,7 +52,7 @@ describe("Escape closes", () => {
     ["Settings", settings],
     ["Consumer Health Data Privacy", (close) => <HealthDataPolicy onClose={close} />],
     ["Edit workouts", (close) => <ProgramEditor program={program} mode="get_fit" injuries={[]} units="metric" onSave={none} onCancel={close} />],
-    ["How did your day go?", (close) => <DayCheckinSheet date="2026-08-02" onClose={close} onComplete={none} onPlanChange={none} />],
+    ["How did your day go?", (close) => <DayCheckinSheet date="2026-08-02" onClose={close} onComplete={none} onPlanChange={none} onEditPlan={none} />],
     ["Discard this run?", (close) => <AskFirst title="Discard this run?" body="" keep="Keep going" lose="Discard" onKeep={close} onLose={none} />],
   ];
   it.each(sheets)("%s", async (name, sheet) => {

@@ -18,6 +18,7 @@ import { extractJson } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { lowerIsBetter } from "./program";
+import { ruledOutIn } from "./refit";
 import { validateProgram } from "./validate";
 import { clamp } from "../num";
 import { fmtLift } from "../units";
@@ -132,7 +133,7 @@ export function parseAdjustment(raw: string): PlanAdjustment | null {
   }
   const delta = num(o.benchmarkTargetDelta);
   return {
-    summary: (typeof o.summary === "string" && o.summary.trim().slice(0, 200)) || "Adjusted your plan",
+    summary: (typeof o.summary === "string" && o.summary.trim().slice(0, 200)) || "A small change to your workouts",
     changes,
     ...(o.deload === true ? { deload: true } : {}),
     ...(delta != null && delta !== 0 ? { benchmarkTargetDelta: delta } : {}),
@@ -236,6 +237,8 @@ function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
 export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
   const program = plan.program;
   if (!program) return { program: null, notDone: ["Your plan has no workout program."] };
+  if (ruledOutIn(plan)?.noWorkouts)
+    return { program: null, notDone: ["With your safety answers your plan has to change first. The Plan tab says how."] };
   const before = JSON.stringify(program);
   const parts: PlanAdjustment[] = [
     ...adj.changes.map((c) => ({ summary: "", changes: [c] })),
@@ -354,11 +357,14 @@ export function shouldAnalyze(plan: Plan, sessions: WorkoutSession[]): boolean {
 
 /** Ask the model for an adjustment. Null when it errors or the answer is unusable. */
 async function askForAdjustment(request: () => Promise<string>): Promise<PlanAdjustment | null> {
+  let raw: string;
   try {
-    return parseAdjustment(await request());
+    raw = await request();
   } catch {
     return null; // transport error, or no agreement
   }
+  // An answer nobody can read is an answer: nothing to change, and not asked again.
+  return parseAdjustment(raw) ?? { summary: "", changes: [] };
 }
 
 /** The periodic pass: what recent workouts call for, or null. The caller applies it. */

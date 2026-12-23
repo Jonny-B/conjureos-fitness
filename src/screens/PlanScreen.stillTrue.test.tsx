@@ -24,18 +24,18 @@ let files: Map<string, string>;
 beforeEach(() => void (files = freshDevice()));
 afterEach(unmount);
 
-const onRebuild = vi.fn<(p: Plan) => void>();
+const onEdit = vi.fn();
 function Tab({ from }: { from: Plan }) {
   const [p, setPlan] = useState<Plan | null>(from);
   return (
     <PlanScreen
       profile={null} plan={p} goals={DEFAULT_GOALS} units="metric" onPlanChange={setPlan} onRun={() => {}}
-      onAskCoach={() => {}} onEditPlan={() => {}} onRebuildPlan={onRebuild} onEditWorkouts={() => {}} onStartPlan={() => {}}
+      onAskCoach={() => {}} onEditPlan={onEdit} onEditWorkouts={() => {}} onStartPlan={() => {}}
     />
   );
 }
 async function open(now: Plan, past: Plan[]) {
-  onRebuild.mockReset();
+  onEdit.mockReset();
   files.set("plan-archive.json", JSON.stringify(past));
   await (await getRepository()).savePlan(now);
   await mount(<Tab from={now} />);
@@ -81,14 +81,59 @@ describe("an injury the plan before had", () => {
   });
 });
 
-it("a pregnancy confirmed opens Edit plan with it filled in, and saves nothing by itself", async () => {
-  await open(plan("now"), [plan("before", { pregnant: true }, { mode: "logging_only" })]);
-  expect(text()).toContain("Are you pregnant or recently postpartum?");
-  await tap("Yes");
-  expect(text()).toContain("a plan without workouts");
-  expect(await stored()).toEqual(plan("now"));
-  await tap("Edit my plan");
-  expect(onRebuild.mock.calls[0]![0]).toEqual({ ...plan("now"), safety: { ...SAFETY, pregnant: true } });
+const PREGNANT = "Are you pregnant or recently postpartum?";
+const HEART = "Do you have a heart condition, or has a doctor told you to be careful with exercise?";
+
+describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", () => {
+  it.each<[string, Partial<SafetyIntake>, string]>([
+    ["a pregnancy", { pregnant: true }, PREGNANT],
+    ["a heart condition", { cardiacFlag: true }, HEART],
+  ])("%s confirmed is saved, and the workouts wait for Edit plan", async (_name, had, ask) => {
+    await open(plan("now"), [plan("before", had, { mode: "logging_only" })]);
+    expect(text()).toContain(ask);
+    await tap("Yes");
+    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...had }, safetyAsked: true });
+    expect(text()).toContain("a plan without workouts");
+    expect(button(/^Legs/)!.disabled).toBe(true);
+    // The app is closed without going on: the answer and the wait are still there.
+    await unmount();
+    await mount(<Tab from={(await stored())!} />);
+    expect(text()).not.toContain(ask);
+    expect(text()).toContain("a plan without workouts");
+    expect(button(/^Legs/)!.disabled).toBe(true);
+    await tap("Edit my plan");
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("a yes to one is kept when the next one is not answered, and that one is asked again", async () => {
+    await open(plan("now"), [plan("before", { injuries: ["knee"], pregnant: true, cardiacFlag: true }, { mode: "logging_only" })]);
+    await tap("Yes");
+    expect((await stored())!.safety.injuries).toEqual(["knee"]);
+    await tap("Yes");
+    expect((await stored())!.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true });
+    expect((await stored())!.safetyAsked).toBeUndefined();
+    await unmount();
+    await mount(<Tab from={(await stored())!} />);
+    expect(text()).not.toContain(KNEE);
+    expect(text()).not.toContain(PREGNANT);
+    expect(text()).toContain(HEART);
+    await tap("No");
+    const last = (await stored())!;
+    expect(last.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true });
+    expect(last).toMatchObject({ safetyAsked: true });
+    expect(last).not.toHaveProperty("safetyOpen");
+    expect(text()).not.toContain(HEART);
+  });
+
+  it("an answer goes on the plan as stored now", async () => {
+    await open(plan("now"), [plan("before", { injuries: ["knee"], pregnant: true }, { mode: "logging_only" })]);
+    const ticked = plan("now");
+    ticked.program!.workouts[0]!.completedAt = "2026-12-20T10:00:00.000Z";
+    await (await getRepository()).savePlan(ticked);
+    await tap("Yes");
+    expect((await stored())!.program!.workouts[0]!.completedAt).toBe("2026-12-20T10:00:00.000Z");
+    expect((await stored())!.safety.injuries).toEqual(["knee"]);
+  });
 });
 
 describe("nothing is asked", () => {

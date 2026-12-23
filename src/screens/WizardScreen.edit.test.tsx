@@ -177,3 +177,39 @@ describe("a plan made without workouts", () => {
     expect(plan.daysPerWeek).toBeUndefined();
   });
 });
+
+describe("safety words written in their own words (bug hunt D8 review 2 M3)", () => {
+  const write = (el: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("the goal says pregnant: the safety answers ask, and tick nothing", async () => {
+    await open(null);
+    await tap("Back");
+    await write(host.querySelector("textarea")!, "Stay strong, I'm 14 weeks pregnant");
+    await tap("Continue");
+    expect(host.textContent).toContain("If you are pregnant or had a baby recently, tick it here");
+    expect(box("Pregnant").checked).toBe(false);
+    await act(async () => box("Pregnant").click());
+    expect(host.textContent).not.toContain("tick it here");
+  });
+
+  it("a tweak says a knee: the way back to the answers stays there after the rebuild", async () => {
+    await open(null);
+    await tap("Continue");
+    await tap("Build my plan");
+    await waitForPlan();
+    expect(host.textContent).not.toContain("does not know this yet");
+    await tap("Tweak it");
+    await write(host.querySelector<HTMLInputElement>("input[placeholder^='e.g. more running']")!, "easier, my knee hurts");
+    await tap("Regenerate");
+    await waitForPlan();
+    expect(host.textContent).toContain("If you have to work around your knee, say so under About you.");
+    await tap("Change my answers");
+    expect(button("Knee").className).not.toContain("active");
+    await tap("Knee");
+    expect(host.textContent).not.toContain("tick it here");
+  });
+});

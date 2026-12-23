@@ -626,6 +626,9 @@ export interface Plan {
   /** The person has looked at `safety` for this plan. Absent on older plans, whose
    *  answers a change could drop (plan/droppedAnswers.ts). */
   safetyAsked?: boolean;
+  /** Safety answers a past plan had that this one has not been asked about yet:
+   *  each answer is kept at once, and the asking goes on from here. */
+  safetyOpen?: Pick<SafetyIntake, "injuries" | "pregnant" | "cardiacFlag">;
   liability: LiabilityAck;
   /** ISO timestamp the plan was created. */
   createdAt: string;

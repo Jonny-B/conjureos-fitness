@@ -283,6 +283,16 @@ describe("nextWorkout", () => {
     expect(await call("nextWorkout")).toMatchObject({ hasPlan: true, hasProgram: false });
   });
 
+  it.each([{ pregnant: true }, { cardiacFlag: true }])("offers no workout, from the plan or the library, when they said %o", async (said) => {
+    const plan = planWith([{ id: "pw1", workout: workout("Legs"), group: 1 }]);
+    db.plan = { ...plan, safety: { ...plan.safety, ...said } };
+    const r = (await call("nextWorkout")) as { hasProgram: boolean; message: string; workout?: unknown };
+    expect(r.hasProgram).toBe(false);
+    expect(r.workout).toBeUndefined();
+    expect(r.message).toMatch(/logging only, because of the safety answers/);
+    expect(r.message).not.toMatch(/library/);
+  });
+
   it("returns the first unfinished workout in the current group, with its sets", async () => {
     db.plan = planWith([
       { id: "pw1", workout: workout("Done One"), group: 2, completedAt: "2026-09-01T00:00:00Z" },

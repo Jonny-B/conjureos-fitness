@@ -43,6 +43,7 @@ export function SettingsSheet({
   onClose,
   onSave,
   onPlanChange,
+  onEditPlan,
   onDataCleared,
   onWithdrawHealthConsent,
   onAllowChat,
@@ -54,6 +55,8 @@ export function SettingsSheet({
   onClose: () => void;
   onSave: (goals: Goals, profile: Profile) => void;
   onPlanChange: (plan: Plan) => void;
+  /** Edit plan, from the program view of a plan that has to change first. */
+  onEditPlan?: () => void;
   /** Fired after any history clear so screens re-read their data. */
   onDataCleared?: () => void;
   /** Withdraw consent to collect health data: App returns to the consent screen. */
@@ -147,7 +150,12 @@ export function SettingsSheet({
             </button>
           </header>
           <div className="sheet-body">
-            <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={(p) => (p ? onPlanChange(p) : onClose())} />
+            <RuledOutCard
+              plan={plan}
+              ruledOut={ruledOut}
+              onPlanChange={(p) => (p ? onPlanChange(p) : onClose())}
+              onEditPlan={onEditPlan}
+            />
           </div>
         </div>
       </div>

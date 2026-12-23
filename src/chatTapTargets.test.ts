@@ -21,6 +21,18 @@ it("Leave it, beside Apply, is at least 44px (bug hunt D8 nit 10)", async () => 
   expect(ruleFor(await stylesheet(), ".coach-proposal-actions .link-btn")).toMatch(/min-height:\s*44px/);
 });
 
+it.each([
+  ["Apply", ".coach-proposal-actions .btn"],
+  ["Clear", ".reset-btn"],
+  ["Not now and Agree", ".disclaimer-actions .btn"],
+  ["Skip, Send to coach and Continue", ".wizard-nav .btn"],
+  ["Edit plan under what was told", ".not-in-plan-actions .btn"],
+  ["Not needed", ".not-in-plan-actions .link-btn"],
+  ["I'm still 30", ".age-same"],
+])("%s: at least 44px (bug hunt D8 review 2 nit 6)", async (_name, rule) => {
+  expect(ruleFor(await stylesheet(), rule)).toMatch(/min-height:\s*44px/);
+});
+
 describe("tap targets for the ConjureOS Chat agreement", () => {
   it("are at least 44px on the Chat sheet and in Settings' Privacy block, where its row sits", async () => {
     const css = await stylesheet();

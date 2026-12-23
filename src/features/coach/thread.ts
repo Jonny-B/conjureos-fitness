@@ -8,6 +8,8 @@
 import type { ChatMessage } from "../../bridge/ai";
 import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
 import { persistTellingOnce } from "../../data/saveFailure";
+import type { Plan } from "../../types";
+import { alsoTold, notInPlan, toldSafety, type ToldSafety } from "../safety/toldSafety";
 import type { CoachChatItem, CoachProposal } from "./model";
 
 export const CHAT_PATH = "coach-chat.json";
@@ -37,6 +39,32 @@ export function markAnswered(items: CoachChatItem[]): CoachChatItem[] {
   return items.map((m, i) => (i === items.length - 1 && m.proposal && !m.answered ? { ...m, answered: true } : m));
 }
 
+/** What the coach said or asked in an item, for reading the answer to it. */
+export function askedIn(item: CoachChatItem | undefined): string {
+  return item?.role === "assistant" ? `${item.content}\n${item.proposal?.question ?? ""}` : "";
+}
+
+/** What the person told the coach that their plan does not have, and the last
+ *  message (by index) that tells it. Null when there is nothing. */
+export function toldNotInPlan(items: CoachChatItem[], plan: Plan | null): { at: number; left: ToldSafety } | null {
+  let at = -1;
+  let left: ToldSafety | null = null;
+  items.forEach((m, i) => {
+    if (m.role !== "user" || m.settled) return;
+    const here = notInPlan(toldSafety(m.content, askedIn(items[i - 1])), plan);
+    if (!here) return;
+    at = i;
+    left = alsoTold(left, here);
+  });
+  return left && { at, left };
+}
+
+/** The person said none of it has to go into their plan: not asked again. */
+export const settleTold = (items: CoachChatItem[]): CoachChatItem[] =>
+  items.map((m, i) =>
+    m.role === "user" && !m.settled && toldSafety(m.content, askedIn(items[i - 1])) ? { ...m, settled: true } : m,
+  );
+
 async function readThread(): Promise<CoachChatItem[]> {
   const raw = await readJsonToEdit<CoachChatItem[]>(CHAT_PATH);
   return Array.isArray(raw) ? raw : [];
@@ -50,10 +78,27 @@ export async function loadCoachHistory(): Promise<CoachChatItem[]> {
   );
 }
 
-/** The AI's words as the app can show them: it draws no markdown, so bold marks
- *  and heading marks would be read as they are (bug hunt D8 L26). */
+const cells = (row: string): string[] => row.replace(/^[ \t]*\|?|\|?[ \t]*$/g, "").split("|").map((c) => c.trim());
+/** "| Mon | Legs | 40 min |" as "Mon: Legs, 40 min". */
+const tableRow = (row: string): string => {
+  const [first, ...rest] = cells(row);
+  return rest.some(Boolean) ? `${first ? `${first}: ` : ""}${rest.filter(Boolean).join(", ")}` : (first ?? "");
+};
+const TABLE = /^([^\n]*\|[^\n]*)\n[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$((?:\n[^\n]*\|[^\n]*)*)/gm;
+
+/** The AI's words as the app can show them: it draws no markdown, so bold marks,
+ *  heading marks, code marks, links and tables would be read as they are (bug
+ *  hunt D8 L26). A coach's tags and the JSON in them come through whole. */
 export function withoutMarkdown(said: string): string {
   return said
+    .replace(TABLE, (_all, head: string, rows: string) =>
+      [tableRow(head), ...rows.split("\n").filter((r) => r.trim()).map((r) => `• ${tableRow(r)}`)].join("\n"),
+    )
+    .replace(/^[ \t]*```[^\n`]*(?:\n|$)/gm, "")
+    .replace(/(`{1,3})([^`\n]+)\1/g, "$2")
+    .replace(/!?\[([^\][\n{}"]+)\]\(((?:https?:|mailto:|tel:|\/|#)[^\s)"]*)\)/g, (_all, words: string, to: string) =>
+      /^https?:/.test(to) && words !== to ? `${words} (${to})` : words,
+    )
     .replace(/\*\*/g, "")
     .replace(/__([^_\n]+)__/g, "$1")
     .replace(/(^|[\s(])\*([^\s*][^*\n]*)\*(?=[\s).,!?:;]|$)/gm, "$1$2")

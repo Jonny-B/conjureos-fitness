@@ -16,9 +16,10 @@ import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { summarize, trainingSessions } from "../workoutHistory";
 import { describeBenchmark } from "../plan/analyze";
 import { PLAN_ARCHIVE_PATH, targetsToGoals } from "../plan/planService";
+import { droppedAnswers, type DroppedAnswers } from "../plan/droppedAnswers";
 import { ruledOutIn } from "../plan/refit";
 import { NUTRITION_ENABLED } from "../flags";
-import { INJURY_REGIONS, movementsExcludedFor } from "../safety/injuryExclusions";
+import { INJURY_REGIONS, injuryName, movementsExcludedFor } from "../safety/injuryExclusions";
 import { loadMemory } from "./memory";
 import type { CoachContext } from "./model";
 
@@ -46,6 +47,7 @@ export async function buildCoachContext(): Promise<CoachContext> {
     readJson<Plan[]>(PLAN_ARCHIVE_PATH, []),
   ]);
   const goals = targetsToGoals(plan, storedGoals);
+  const open = plan && (await droppedAnswers(plan));
 
   // Last N calendar days of food, oldest first, with the day's check-off.
   const days: string[] = [];
@@ -55,7 +57,7 @@ export async function buildCoachContext(): Promise<CoachContext> {
     Promise.all(days.map((d) => repo.getDayLog(d).catch(() => null))),
   ]);
 
-  const rendered = render({ plan, profile, goals, weights, sessions, archived, days, diaryDays, dayLogs, today });
+  const rendered = render({ plan, open, profile, goals, weights, sessions, archived, days, diaryDays, dayLogs, today });
   return { plan, profile, goals, memory, rendered };
 }
 
@@ -88,6 +90,8 @@ function renderSafety(plan: Plan | null, profile: Profile | null): string[] {
 
 function render(x: {
   plan: Plan | null;
+  /** Safety answers a past plan had that the Plan tab still asks about. */
+  open: DroppedAnswers | null;
   profile: Profile | null;
   goals: Goals;
   weights: WeightEntry[];
@@ -101,8 +105,22 @@ function render(x: {
   const lines: string[] = [];
   lines.push(`Today: ${x.today}.`);
   lines.push(...renderSafety(x.plan, x.profile));
+  if (x.open) {
+    const had = [
+      ...x.open.injuries.map((id) => `an injury (${injuryName(id)})`),
+      ...(x.open.pregnant ? ["that they were pregnant or recently postpartum"] : []),
+      ...(x.open.cardiacFlag ? ["a heart condition, or a doctor telling them to be careful with exercise"] : []),
+    ];
+    lines.push(
+      `SAFETY, not answered yet: an earlier plan had ${had.join(", ")}. The Plan tab asks whether that is still so. Ask them before you suggest any exercise, and send them to the Plan tab to answer.`,
+    );
+  }
   const ruledOut = ruledOutIn(x.plan);
-  if (ruledOut)
+  if (ruledOut?.noWorkouts)
+    lines.push(
+      "Their plan still has workouts from before they gave those answers. The Plan tab asks them to build it again in Edit plan, without workouts, and none can be started until then. Propose no change to the plan: send them to the Plan tab.",
+    );
+  else if (ruledOut)
     lines.push(
       `Their plan still holds movements their injuries rule out. The Plan tab lists what replaces them (${ruledOut.changes.join(" ")}) and waits for their OK. Until then no change to the plan can be made: propose none, and send them to the Plan tab.`,
     );

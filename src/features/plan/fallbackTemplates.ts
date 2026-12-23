@@ -11,7 +11,7 @@ import type { Exercise, ExerciseSet, ExperienceLevel, PlanMode, WorkoutProgram }
 import type { GeneratedPlan, PlanInput } from "./model";
 import { modeHasWorkouts, modeTracksFood } from "./model";
 import { NUTRITION_ENABLED } from "../flags";
-import { isExerciseExcluded } from "../safety/injuryExclusions";
+import { isExerciseExcluded, isNoteExcluded } from "../safety/injuryExclusions";
 import { newId } from "../../data/id";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 
@@ -142,7 +142,7 @@ export function fallbackProgram(
 
   const spec = FALLBACK_SPECS[experience] ?? FALLBACK_SPECS.beginner;
   const exercises: Exercise[] = spec.seed
-    .filter((s) => !isExerciseExcluded(`${s.name} ${s.notes ?? ""}`, injuries))
+    .filter((s) => !isExerciseExcluded(s.name, injuries) && !isNoteExcluded(s.notes ?? "", injuries))
     .map((s) => ({ id: newId(), name: s.name, sets: s.sets, ...(s.notes ? { notes: s.notes } : {}) }));
   if (exercises.length === 0) return undefined;
 
