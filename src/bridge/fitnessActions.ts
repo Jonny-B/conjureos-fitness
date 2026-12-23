@@ -42,7 +42,7 @@ import { getRepository } from "../data/repository";
 import { newId } from "../data/id";
 import { shiftDate, todayISO } from "../features/diary";
 import { weekToDate } from "../features/exercise";
-import { sessionMinutes } from "../features/calories";
+import { latestWeightKg, sessionMinutes } from "../features/calories";
 import { loadPlan } from "../features/plan/planService";
 import { currentGroup, isEvaluationGroup, workoutsInGroup } from "../features/plan/groups";
 import { fmtDistance, fmtSeconds } from "../features/units";
@@ -129,8 +129,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 async function bodyweightKg(): Promise<number | undefined> {
   const repo = await getRepository();
+  const weights = await repo.listWeights().catch(() => []);
   const profile = await repo.getProfile().catch(() => null);
-  return profile?.weightKg && profile.weightKg > 0 ? profile.weightKg : undefined;
+  return latestWeightKg(weights, profile) ?? undefined;
 }
 
 /** The person's distance units; metric when unknown. */

@@ -6,7 +6,7 @@
  * another app's `needs` match against those schemas and fail closed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Plan, Profile, ProgramWorkout, Workout, WorkoutSession } from "../types";
+import type { Plan, Profile, ProgramWorkout, WeightEntry, Workout, WorkoutSession } from "../types";
 import { shiftDate, todayISO } from "../features/diary";
 import { weekToDate } from "../features/exercise";
 
@@ -15,6 +15,7 @@ type Handler = (params?: unknown) => Promise<unknown>;
 const db = {
   sessions: [] as WorkoutSession[],
   profile: null as Profile | null,
+  weights: [] as WeightEntry[],
   plan: null as Plan | null,
 };
 
@@ -25,6 +26,7 @@ const repo = {
     db.sessions = db.sessions.filter((x) => x.id !== s.id).concat(s);
   },
   getProfile: async () => db.profile,
+  listWeights: async () => db.weights,
   getPlan: async () => db.plan,
 };
 
@@ -55,6 +57,7 @@ beforeEach(async () => {
   consentGranted = true;
   db.sessions = [];
   db.profile = null;
+  db.weights = [];
   db.plan = null;
   (globalThis as { window?: unknown }).window = {
     __conjureos: { actions: { register: async (m: Record<string, Handler>) => void (actions = m) } },
@@ -152,6 +155,15 @@ describe("listWorkouts", () => {
     expect(given).toMatchObject({ caloriesBurned: 250, caloriesEstimated: false, durationMin: 30 });
     // Strength MET 5 × 80 kg × 1 h.
     expect(guessed).toMatchObject({ caloriesBurned: 400, caloriesEstimated: true, type: "strength", durationMin: 60 });
+  });
+
+  it("estimates from the newest weigh-in when there is one", async () => {
+    db.profile = profile(70);
+    db.weights = [{ date: today, weightKg: 110 }, { date: "2026-01-01", weightKg: 90 }];
+    db.sessions = [session(today, { durationSec: 3600, byExercise: [{ exerciseKey: "x", name: "X", sets: [] }] })];
+    const r = (await call("listWorkouts")) as { workouts: { caloriesBurned: number }[] };
+    // Strength MET 5 × 110 kg × 1 h.
+    expect(r.workouts[0]!.caloriesBurned).toBe(550);
   });
 
   it("falls back to ~6 kcal/min with no bodyweight, and never calls AI", async () => {
