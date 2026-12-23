@@ -3,6 +3,7 @@ import type { Goals, MealType, Plan, Profile } from "./types";
 import { DEFAULT_GOALS } from "./types";
 import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
+import { tellPlanGone } from "./data/saveFailure";
 import { registerActions } from "./bridge/actions";
 import { onAgreementRequest } from "./bridge/agreement";
 import { HealthConsentGate } from "./components/HealthConsentGate";
@@ -21,6 +22,7 @@ import { todayISO } from "./features/diary";
 import {
   archivePlan,
   commitNewPlan,
+  latestPlan,
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
@@ -415,20 +417,26 @@ export function App() {
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
     async (body: WizardBody, patch: PlanEdit) => {
-      if (!plan) return;
-      const res = await modifyPlanInPlace(plan, body, patch, {
-        currentProfile: profile,
-        currentGoals: goals,
-      });
-      setPlan(res.plan);
-      if (res.profile) setProfile(res.profile);
-      setGoals(res.goals);
+      if (!planEditor) return;
+      const stored = await latestPlan();
+      if (stored?.id === planEditor.id) {
+        const res = await modifyPlanInPlace(stored, body, patch, {
+          currentProfile: profile,
+          currentGoals: goals,
+        });
+        if (res.profile) setProfile(res.profile);
+        setGoals(res.goals);
+      }
+      // Another device may have ended or replaced it, and a save brings that in.
+      const now = await loadPlan();
+      setPlan(now);
+      if (now?.id !== planEditor.id) tellPlanGone(now);
       setPlanWizardOpen(false);
       setPlanEditor(null);
       setNonce((n) => n + 1);
       setTab("plan");
     },
-    [plan, profile, goals],
+    [planEditor, profile, goals],
   );
 
   /** Open the wizard to build a brand-new plan (no plan to edit). */
@@ -522,6 +530,8 @@ export function App() {
   if (ready && planWizardOpen) {
     return (
       <div className="app">
+        {/* The same one as below, so a message stays when this closes. */}
+        <SaveFailedNotice key="notice" />
         {runner}
         <main className="screen">
           <WizardScreen
@@ -616,7 +626,7 @@ export function App() {
   return (
     <div className="app">
       <AppHeader title={header.title} onBack={header.onBack} onSettings={() => openSettings("main")} />
-      <SaveFailedNotice />
+      <SaveFailedNotice key="notice" />
 
       {runner}
       <main className="screen" hidden={runnerOpen}>

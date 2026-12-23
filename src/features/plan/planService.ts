@@ -77,6 +77,13 @@ export async function loadPlan(): Promise<Plan | null> {
   return repo.getPlan().catch(() => null);
 }
 
+/** The same, with what other devices saved taken in first: for a change made to
+ *  a plan that was opened a while ago. */
+export async function latestPlan(): Promise<Plan | null> {
+  await (await getRepository()).refresh();
+  return loadPlan();
+}
+
 /** The plan as stored right now, or `fallback` when it cannot be read. A slow AI
  *  answer is applied to this, never to the plan as it was when it was asked. */
 async function storedPlan(fallback: Plan): Promise<Plan | null> {
@@ -183,9 +190,12 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
-/** Persist a program edit. (ProgramEditor validates before calling this.) */
+/** Persist a program edit, on the plan as it is stored: what another device
+ *  ticked meanwhile stays. (ProgramEditor validates before calling this.) */
 export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<Plan> {
-  const next: Plan = { ...plan, program };
+  const done = new Map(plan.program?.workouts.map((w) => [w.id, w.completedAt]));
+  const workouts = program.workouts.map((w) => (done.get(w.id) ? { ...w, completedAt: done.get(w.id) } : w));
+  const next: Plan = { ...plan, program: { ...program, workouts } };
   const repo = await getRepository();
   await persist("your plan", repo.savePlan(next));
   return next;

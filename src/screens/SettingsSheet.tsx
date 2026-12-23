@@ -2,8 +2,8 @@ import { NUTRITION_ENABLED } from "../features/flags";
 import { useEffect, useState, type ReactNode } from "react";
 import { DEFAULT_PROFILE, type Goals, type Plan, type Profile } from "../types";
 import { getRepository } from "../data/repository";
-import { reportSaveFailure } from "../data/saveFailure";
-import { saveProgram } from "../features/plan/planService";
+import { reportSaveFailure, tellPlanGone } from "../data/saveFailure";
+import { latestPlan, loadPlan, saveProgram } from "../features/plan/planService";
 import { ProgramEditor } from "../components/ProgramEditor";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -50,7 +50,7 @@ export function SettingsSheet({
   initialView?: SettingsView;
   onClose: () => void;
   onSave: (goals: Goals, profile: Profile) => void;
-  onPlanChange: (plan: Plan) => void;
+  onPlanChange: (plan: Plan | null) => void;
   /** Fired after any history clear so screens re-read their data. */
   onDataCleared?: () => void;
   /** Withdraw consent to collect health data: App returns to the consent screen. */
@@ -61,8 +61,10 @@ export function SettingsSheet({
   const [units, setUnitsState] = useState<Profile["units"]>(profile?.units ?? "metric");
   // The program sub-view (Edit workouts) is only ever entered directly via
   // initialView; the cog itself no longer links to it, so this never changes
-  // after mount — closing the editor closes the whole sheet.
-  const view: SettingsView = initialView === "program" && plan?.program ? "program" : "main";
+  // after mount — closing the editor closes the whole sheet. The editor stays on
+  // the plan it was opened on, which another device can end or replace meanwhile.
+  const [opened] = useState(plan);
+  const view: SettingsView = initialView === "program" && opened?.program ? "program" : "main";
   const [consent, setConsent] = useState<AiJournalConsent | undefined>(undefined);
   const [policyOpen, setPolicyOpen] = useState(false);
   // ConjureOS Chat's own yes or no (features/chatConsent.ts): when it was
@@ -130,17 +132,20 @@ export function SettingsSheet({
   };
 
   // Sub-view: the workout-program editor ("Edit workouts") is its own overlay.
-  if (view === "program" && plan?.program) {
+  if (view === "program" && opened?.program) {
     return (
       <ProgramEditor
-        program={plan.program}
-        mode={plan.mode}
-        injuries={plan.safety.injuries ?? []}
+        program={opened.program}
+        mode={opened.mode}
+        injuries={opened.safety.injuries ?? []}
         units={units}
         onCancel={onClose}
         onSave={async (updated) => {
-          const next = await saveProgram(plan, updated);
-          onPlanChange(next);
+          const stored = await latestPlan();
+          if (stored?.id === opened.id) await saveProgram(stored, updated);
+          const now = await loadPlan();
+          onPlanChange(now);
+          if (now?.id !== opened.id) tellPlanGone(now);
           onClose();
         }}
       />
@@ -309,6 +314,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Whether what was just cleared here is gone from the account as well. */
+const reachedAccount = async (): Promise<boolean> =>
+  (await getRepository()).deletionsReachedAccount().catch(() => false);
+
 /**
  * One history row in "Reset health data". Destructive, so the button arms on
  * the first tap ("Tap to confirm") and disarms itself after a few seconds —
@@ -326,7 +335,8 @@ function ResetRow({
   danger?: boolean;
   onClear: () => Promise<void>;
 }) {
-  const [state, setState] = useState<"idle" | "armed" | "busy" | "done" | "failed">("idle");
+  // "waits" is cleared here, and not in the account yet.
+  const [state, setState] = useState<"idle" | "armed" | "busy" | "done" | "waits" | "failed">("idle");
 
   // Both transient states fall back to idle on their own: "armed" disarms if the
   // user walks away without confirming, "done" clears the confirmation tick.
@@ -338,8 +348,9 @@ function ResetRow({
     return () => window.clearTimeout(t);
   }, [state]);
 
+  const atRest = state === "idle" || state === "waits" || state === "failed";
   const click = async () => {
-    if (state === "idle" || state === "failed") {
+    if (atRest) {
       setState("armed");
       return;
     }
@@ -347,7 +358,8 @@ function ResetRow({
     setState("busy");
     try {
       await onClear();
-      setState("done"); // the effect above returns it to idle
+      // "done" is returned to idle by the effect above.
+      setState((await reachedAccount()) ? "done" : "waits");
     } catch {
       setState("failed");
     }
@@ -358,6 +370,11 @@ function ResetRow({
       <div className="reset-row-text">
         <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
         <div className="muted small">{desc}</div>
+        {state === "waits" && (
+          <div className="notice" role="status">
+            Cleared on this device. It leaves your account the next time Conjure Fitness is open and online.
+          </div>
+        )}
         {state === "failed" && (
           <div className="small reset-failed" role="alert">
             {danger ? "Some of this could not be cleared." : "This could not be cleared."} Try again.
@@ -369,7 +386,7 @@ function ResetRow({
         disabled={state === "busy"}
         onClick={() => void click()}
       >
-        {state === "idle" || state === "failed" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
+        {atRest ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
       </button>
     </div>
   );

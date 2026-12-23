@@ -6,11 +6,13 @@
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { __resetRepository } from "./data/repository";
-import { mergeStores } from "./data/mergeStores";
+import { changeTime, draftOf, mergeStores, noteChanges } from "./data/mergeStores";
+import type { StoreShape } from "./data/mockRepository";
 import { todayISO } from "./features/diary";
+import type { Plan } from "./types";
 import { HEALTH_CONSENT_VERSION } from "./features/healthConsent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,8 +49,7 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root.render(<App />));
-  await settle();
+  await start();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -57,7 +58,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+async function start(): Promise<void> {
+  await act(async () => root.render(<App />));
+  await settle();
+}
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+
+/** The same for a change made there to what this device has too. */
+function changedThere(fn: (s: StoreShape) => void): void {
+  const here = JSON.parse(files.get("store.json")!) as StoreShape;
+  const there = draftOf(here);
+  fn(there);
+  noteChanges(here, there, changeTime(here, Date.now()));
+  files.set("store.json", JSON.stringify(there));
+  mtime++;
+}
+const stored = () => JSON.parse(files.get("store.json")!) as StoreShape;
+
+const tap = async (words: string) => {
+  const b = [...document.querySelectorAll("button")].find((x) => `${x.textContent} ${x.getAttribute("aria-label") ?? ""}`.includes(words));
+  if (!b) throw new Error(`no button "${words}" in: ${document.body.textContent}`);
+  await act(async () => b.click());
+  await settle();
+};
+const comeBack = async () => {
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  await settle();
+};
 
 /** ConjureOS brings the file another device saved. */
 function arrives(saved: object): void {
@@ -90,4 +117,97 @@ it("shows what arrives while it stays there, and reads the file only when it cha
   }
   // One more look at what this app itself may have written, then none.
   expect(reads).toBeLessThanOrEqual(1);
+});
+
+const planOf = (id: string): Plan => ({
+  id, mode: "get_fit", durationWeeks: 4, startDate: "2026-12-01", endDate: "2026-12-28", goalText: `plan ${id}`,
+  goals: [{ id: "g", label: "Keep going", kind: "habit" }],
+  targets: { dailyCalories: null },
+  safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [], activityLevel: "light" },
+  liability: { acknowledged: true, acceptedAt: "2026-12-01T00:00:00Z" },
+  createdAt: "2026-12-01T00:00:00Z",
+  program: {
+    workouts: ["Upper", "Legs"].map((name) => ({
+      id: name, group: 2,
+      workout: { id: `w-${name}`, name: `${name} day`, exercises: [{ id: `e-${name}`, name: "Bodyweight Squats", sets: [{ reps: 10, durationSec: null, restSec: 60 }] }] },
+    })),
+    benchmarks: [{ id: "b", exerciseKey: "bodyweight-squats", name: "Bodyweight Squats", metric: "reps", baseline: 10, target: 20, unit: "reps", history: [] }],
+    analysisCursor: 0,
+  },
+});
+const profile = { sex: "male", age: 44, heightCm: 180, weightKg: 80, activityLevel: "light", direction: "maintain", units: "metric" } as const;
+
+describe("a plan open in the editor", () => {
+  beforeEach(async () => {
+    changedThere((s) => Object.assign(s, { plan: planOf("p"), profile }));
+    await comeBack();
+    await tap("Plan");
+  });
+  const editToTheEnd = async () => {
+    for (const words of ["Edit plan", "Continue", "Continue", "Review changes"]) await tap(words);
+  };
+  const notice = () => document.querySelector('[role="alert"]')?.textContent;
+
+  it("is not written into the one that took its place on another device, and the person is told", async () => {
+    await editToTheEnd();
+    changedThere((s) => (s.plan = { ...planOf("q"), endDate: "2027-01-31" }));
+    await tap("Save changes");
+    expect(notice()).toContain("A new plan took the place of this one on another device while you were editing it. Your changes to it were not saved.");
+    expect(stored().plan).toMatchObject({ id: "q", endDate: "2027-01-31" });
+    await tap("OK");
+    expect(notice()).toBeUndefined();
+    // The new one can be edited.
+    await editToTheEnd();
+    await tap("Save changes");
+    expect(notice()).toBeUndefined();
+    expect(stored().plan!.id).toBe("q");
+  });
+
+  it("is not brought back when another device ended it, and the person is told", async () => {
+    await editToTheEnd();
+    changedThere((s) => (s.plan = null));
+    await comeBack();
+    await tap("Save changes");
+    expect(notice()).toContain("This plan was ended on another device while you were editing it. Your changes to it were not saved.");
+    expect(stored().plan).toBeNull();
+  });
+
+  it("keeps to its own plan in Edit workouts too, with what was ticked meanwhile", async () => {
+    await tap("Edit workouts");
+    changedThere((s) => (s.plan!.program!.workouts[0] = { ...s.plan!.program!.workouts[0]!, completedAt: "2026-12-05T10:00:00.000Z" }));
+    await comeBack();
+    await tap("Save");
+    expect(stored().plan!.program!.workouts.map((w) => w.completedAt)).toEqual(["2026-12-05T10:00:00.000Z", undefined]);
+    await tap("Edit workouts");
+    const other = planOf("q");
+    changedThere((s) => (s.plan = { ...other, program: { ...other.program!, workouts: other.program!.workouts.slice(1) } }));
+    await comeBack();
+    await tap("Save");
+    expect(notice()).toContain("A new plan took the place of this one on another device");
+    expect(stored().plan!.program!.workouts).toHaveLength(1);
+  });
+});
+
+it("sends and takes in nothing once the agreement is withdrawn, and all of it when it is given again", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await tap("Settings");
+  await tap("Withdraw consent to collect health data");
+  const before = files.get("store.json");
+  const mine = JSON.parse(localStorage.getItem("conjure-fitness:store:v2")!) as StoreShape;
+  arrives({ workoutSessions: [session("Hill repeats")] });
+  const there = files.get("store.json");
+  // Closed and opened again behind the agreement screen, and left there.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  __resetRepository();
+  await start();
+  for (let i = 0; i < 12; i++) await act(async () => void vi.advanceTimersByTime(15_000));
+  await comeBack();
+  expect(there).not.toBe(before);
+  expect(files.get("store.json")).toBe(there);
+  expect(JSON.parse(localStorage.getItem("conjure-fitness:store:v2")!)).toEqual(mine);
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await tap("Agree and continue");
+  await settle();
+  expect(host.textContent).toContain("Hill repeats");
 });
