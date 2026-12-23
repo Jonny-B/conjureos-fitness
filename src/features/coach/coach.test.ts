@@ -27,6 +27,7 @@ vi.mock("../healthConsent", async (orig) => ({
 import { getRepository, __resetRepository } from "../../data/repository";
 import { vfs } from "../../bridge/vfs";
 import { applyCheckinChange, coachChat, evaluateCheckin } from "./coach";
+import { withoutMarkdown } from "./thread";
 import { loadMemory } from "./memory";
 
 const plan: Plan = {
@@ -159,7 +160,7 @@ describe("coachChat says what really happened to the plan (bug hunt D8 F12)", ()
   it("a change with an empty sentence is still said to be made, and what it was (S2, S3)", async () => {
     const out = await answer('<adjust>{ "summary": " ", "changes": [ { "op": "setReps", "exerciseKey": "squat", "reps": 8 } ] }</adjust>');
     expect((await stored())!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
-    expect(out.reply).toBe("✓ Plan updated: Adjusted your plan\n• Squat: 10 to 8 reps");
+    expect(out.reply).toBe("✓ Plan updated: A small change to your workouts\n• Squat: 10 to 8 reps");
   });
 
   it("a moved end date is said in dates", async () => {
@@ -230,6 +231,28 @@ describe("plain text (bug hunt D8 L26)", () => {
     expect(out.reply).toBe("Your week\nStrong work: three days.\n• Squats up\n• 3 * 10 done");
     complete.mockResolvedValueOnce(JSON.stringify({ reply: "**Great** job\n- rest now", notes: [], summary: "", adjustment: null }));
     expect((await evaluateCheckin("day", [], ctx)).reply).toBe("Great job\n• rest now");
+  });
+});
+
+describe("plain text (review 2 nit 8)", () => {
+  it.each([
+    ["Do `3 x 10`, then ``rest``.", "Do 3 x 10, then rest."],
+    ["Try this:\n```text\nSquat 3 x 10\n```\nThat is all.", "Try this:\nSquat 3 x 10\nThat is all."],
+    ["See [the NHS page](https://www.nhs.uk/live-well/) first.", "See the NHS page (https://www.nhs.uk/live-well/) first."],
+    ["[https://a.org](https://a.org) and [your plan](#plan)", "https://a.org and your plan"],
+    [
+      "Your week:\n\n| Day | Workout | Time |\n|:---|:---:|---|\n| **Mon** | Legs | 40 min |\n| Tue | Rest | |\n\nGood luck.",
+      "Your week:\n\nDay: Workout, Time\n• Mon: Legs, 40 min\n• Tue: Rest\n\nGood luck.",
+    ],
+    ["Day | Workout\n--- | ---\nMon | Legs", "Day: Workout\n• Mon: Legs"],
+    ["Squat [3 sets] (light) a|b", "Squat [3 sets] (light) a|b"],
+  ])("%j", (raw, shown) => expect(withoutMarkdown(raw)).toBe(shown));
+
+  it("a change in a code block still asks and still applies", async () => {
+    complete.mockResolvedValueOnce("Here:\n```json\n" + ADJUST + "\n```");
+    const out = await coachChat([{ role: "user", content: "lighter" }], ctx, { answering: true });
+    expect(out.planUpdate!.summary).toBe("Lighter squats");
+    expect(out.reply).not.toContain("`");
   });
 });
 

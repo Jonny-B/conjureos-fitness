@@ -464,7 +464,15 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <SexField sex={sex} onChange={setSex} optional={!tracksFood} />
           </div>
           {age == null && (
-            <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
+            <>
+              <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
+              {/* Kept from before it was noted who gave it: theirs only if they say so. */}
+              {editMode && profile && (
+                <button type="button" className="btn age-same" onClick={() => setAge(profile.age)}>
+                  I’m {profile.age}
+                </button>
+              )}
+            </>
           )}
 
           {tracksFood && (

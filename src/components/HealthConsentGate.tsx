@@ -8,7 +8,7 @@
  * this screen says so and offers a retry (ConjureOS #1156 review).
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
 import { ResetHealthData } from "./ResetHealthData";
@@ -17,6 +17,7 @@ import {
   CONSENT_APP_NAME,
   CONSENT_BODY,
   CONSENT_CHECKBOX,
+  STILL_HERE,
   WITHDRAW_CHAT_NOT_SAVED,
   WITHDRAW_NOT_SAVED,
 } from "../features/healthConsentCopy";
@@ -45,6 +46,11 @@ export function HealthConsentGate({
   const [checked, setChecked] = useState(false);
   // Said no: whether anything they saved before is still here to delete.
   const [declined, setDeclined] = useState<{ stored: boolean } | null>(null);
+  // Whether anything they saved is here now: Clear all history can empty it.
+  const [stored, setStored] = useState(true);
+  useEffect(() => {
+    if (before !== "none") void hasHistory().then(setStored);
+  }, [before]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -80,7 +86,7 @@ export function HealthConsentGate({
             </>
           )}
 
-          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}</p>}
+          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}{stored && ` ${STILL_HERE}`}</p>}
 
           <div className="notice disclaimer-lead">
             <strong>Your health data in {CONSENT_APP_NAME}</strong>
@@ -120,11 +126,18 @@ export function HealthConsentGate({
             <>
               <p className="muted small" role="status">
                 {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
-                screen until you agree. What you saved before is still here. You can delete it below, or
-                close the app and leave it.
+                screen until you agree.{" "}
+                {stored
+                  ? "What you saved before is still here. You can delete it below, or close the app and leave it."
+                  : "What you saved before is deleted. You can close the app."}
               </p>
               <div className="section-label">Reset health data</div>
-              <ResetHealthData onDataCleared={onDataCleared} />
+              <ResetHealthData
+                onDataCleared={() => {
+                  onDataCleared?.();
+                  void hasHistory().then(setStored);
+                }}
+              />
             </>
           )}
 
@@ -132,7 +145,10 @@ export function HealthConsentGate({
             <button
               type="button"
               className="btn"
-              onClick={() => void hasHistory().then((stored) => setDeclined({ stored }))}
+              onClick={() => void hasHistory().then((left) => {
+                  setStored(left);
+                  setDeclined({ stored: left });
+                })}
             >
               Not now
             </button>

@@ -78,10 +78,27 @@ export async function loadCoachHistory(): Promise<CoachChatItem[]> {
   );
 }
 
-/** The AI's words as the app can show them: it draws no markdown, so bold marks
- *  and heading marks would be read as they are (bug hunt D8 L26). */
+const cells = (row: string): string[] => row.replace(/^[ \t]*\|?|\|?[ \t]*$/g, "").split("|").map((c) => c.trim());
+/** "| Mon | Legs | 40 min |" as "Mon: Legs, 40 min". */
+const tableRow = (row: string): string => {
+  const [first, ...rest] = cells(row);
+  return rest.some(Boolean) ? `${first ? `${first}: ` : ""}${rest.filter(Boolean).join(", ")}` : (first ?? "");
+};
+const TABLE = /^([^\n]*\|[^\n]*)\n[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$((?:\n[^\n]*\|[^\n]*)*)/gm;
+
+/** The AI's words as the app can show them: it draws no markdown, so bold marks,
+ *  heading marks, code marks, links and tables would be read as they are (bug
+ *  hunt D8 L26). A coach's tags and the JSON in them come through whole. */
 export function withoutMarkdown(said: string): string {
   return said
+    .replace(TABLE, (_all, head: string, rows: string) =>
+      [tableRow(head), ...rows.split("\n").filter((r) => r.trim()).map((r) => `• ${tableRow(r)}`)].join("\n"),
+    )
+    .replace(/^[ \t]*```[^\n`]*(?:\n|$)/gm, "")
+    .replace(/(`{1,3})([^`\n]+)\1/g, "$2")
+    .replace(/!?\[([^\][\n{}"]+)\]\(((?:https?:|mailto:|tel:|\/|#)[^\s)"]*)\)/g, (_all, words: string, to: string) =>
+      /^https?:/.test(to) && words !== to ? `${words} (${to})` : words,
+    )
     .replace(/\*\*/g, "")
     .replace(/__([^_\n]+)__/g, "$1")
     .replace(/(^|[\s(])\*([^\s*][^*\n]*)\*(?=[\s).,!?:;]|$)/gm, "$1$2")

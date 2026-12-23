@@ -228,6 +228,18 @@ describe("sizing the workouts to the first result (nit 5)", () => {
     expect(complete).toHaveBeenCalledTimes(1);
   });
 
+  it("is done once the AI answered, also when nobody can read the answer (review 2 nit 4)", async () => {
+    const plan = fresh();
+    plan.program!.benchmarks[0]!.baseline = 22;
+    plan.program!.calibrationDue = true;
+    await (await getRepository()).savePlan(structuredClone(plan));
+    complete.mockResolvedValueOnce("Sorry, I can't do that.");
+    const next = await calibrateIfDue(plan);
+    expect(next!.program!.calibrationDue).toBeUndefined();
+    expect(next!.program!.workouts).toEqual(plan.program!.workouts);
+    expect((await stored())!.program!.calibrationDue).toBeUndefined();
+  });
+
   it("stays due when the AI could not be asked, and while the plan waits for an OK", async () => {
     const plan = fresh();
     plan.program!.benchmarks[0]!.baseline = 22;

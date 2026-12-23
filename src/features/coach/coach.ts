@@ -275,7 +275,7 @@ function parsePlanChange(raw: string): CoachPlanChange | null {
     return Number.isFinite(n) ? n : undefined;
   };
   const change: CoachPlanChange = {
-    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "Updated your plan",
+    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "A change to your plan",
   };
   const gw = numOf(o.goalWeightKg);
   if (gw != null) change.goalWeightKg = gw;

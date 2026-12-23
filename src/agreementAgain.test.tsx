@@ -36,6 +36,7 @@ describe("the agreement screen", () => {
     await (await repo()).savePlan(PLAN);
     await open();
     expect(s.text()).toContain("You agreed to this before. We now list everything the app sends to the AI");
+    expect(s.text()).toContain("Your plan and workouts are still here.");
     expect(s.text()).not.toContain("Reset health data");
 
     await s.tap("Not now");
@@ -49,10 +50,26 @@ describe("the agreement screen", () => {
     await act(async () => clearAll().click());
     await act(async () => clearAll().click());
     await s.until(() => expect(clearAll().textContent).toBe("Cleared ✓"));
+    // …and nothing is said to be here any more (review 2 nit 2).
+    await s.until(() => expect(s.text()).toContain("What you saved before is deleted."));
+    expect(s.text()).toContain("You agreed to this before.");
+    expect(s.text()).not.toMatch(/still here/);
     expect(await (await repo()).getPlan()).toBeNull();
     expect(files.has("coach.json")).toBe(false);
     // Saying no agreed to nothing.
     expect(files.get("health-consent.json")).toBe(OLD);
+  });
+
+  it("agreed again and then withdrawn: it does not ask as if that had not been (review 2 nit 2)", async () => {
+    files.set("health-consent.json", OLD);
+    await open();
+    expect(s.text()).toContain("You agreed to this before.");
+    const { act } = await import("react");
+    await act(async () => document.querySelector<HTMLInputElement>(".consent-toggle input")!.click());
+    await s.tap("Agree and continue");
+    const consent = await import("./features/healthConsent");
+    await consent.withdrawHealthConsent();
+    expect(consent.agreementBefore()).toBe("none");
   });
 
   it("says nothing of the kind to someone new", async () => {
