@@ -8,7 +8,8 @@
  * ESTIMATE they can edit before it's added to the day's calorie ring.
  */
 
-import type { Profile, Workout, WorkoutSession } from "../types";
+import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
+import { DEFAULT_PROFILE } from "../types";
 import { isAiAvailable } from "../bridge/ai";
 import { completeUnderAgreement } from "./aiGate";
 
@@ -29,6 +30,28 @@ export interface BurnEstimateResult {
 export function sessionMinutes(session: WorkoutSession): number {
   const sec = session.durationSec ?? session.cardio?.durationSec ?? 0;
   return sec > 0 ? sec / 60 : 0;
+}
+
+/** The weight calories are worked out from: the newest weigh-in (`weights` comes
+ *  newest first), else the profile's. */
+export function latestWeightKg(weights: WeightEntry[], profile: Profile | null): number | null {
+  const kg = weights[0]?.weightKg ?? profile?.weightKg;
+  return kg != null && kg > 0 ? kg : null;
+}
+
+/**
+ * Whether that weight is only the average a plan starts from. A plan made
+ * without a weight still stores a profile, filled in with DEFAULT_PROFILE.
+ */
+export function isAssumedWeight(weights: WeightEntry[], profile: Profile | null): boolean {
+  if (weights.length > 0 || !profile) return false;
+  const d = DEFAULT_PROFILE;
+  return (
+    profile.weightKg === d.weightKg &&
+    profile.heightCm === d.heightCm &&
+    profile.age === d.age &&
+    profile.sex === d.sex
+  );
 }
 
 /** A coarse MET value for the workout kind (and pace, for a run). */
@@ -59,9 +82,10 @@ export async function estimateWorkoutBurn(
   session: WorkoutSession,
   workout: Workout,
   profile: Profile | null,
+  weightKg: number | null = latestWeightKg([], profile),
 ): Promise<BurnEstimateResult> {
   const min = sessionMinutes(session);
-  const weight = profile?.weightKg;
+  const weight = weightKg;
 
   if (weight && weight > 0 && min > 0) {
     const met = metFor(workout, session);

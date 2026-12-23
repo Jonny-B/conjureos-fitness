@@ -5,7 +5,8 @@
  * are assumed newest-first (as `listWorkoutSessions` returns them).
  */
 
-import type { ExerciseActual, SetActual, WorkoutSession } from "../types";
+import type { ExerciseActual, Profile, SetActual, WorkoutSession } from "../types";
+import { fmtLift, fmtSeconds, liftToDisplay, liftToKg } from "./units";
 
 /** The most recent recorded set for an exercise, across prior sessions. */
 export function lastSetFor(
@@ -21,34 +22,39 @@ export function lastSetFor(
 }
 
 /** Compact "8 × 20 kg" / "12 reps" / "45s" description of a set's metrics. */
-export function formatSet(s: {
-  reps?: number | null;
-  weightKg?: number | null;
-  durationSec?: number | null;
-}): string {
-  if (s.weightKg != null && s.reps != null) return `${s.reps} × ${s.weightKg} kg`;
+export function formatSet(
+  s: {
+    reps?: number | null;
+    weightKg?: number | null;
+    durationSec?: number | null;
+  },
+  units: Profile["units"] = "metric",
+): string {
+  if (s.weightKg != null) return s.reps != null ? `${s.reps} × ${fmtLift(s.weightKg, units)}` : fmtLift(s.weightKg, units);
   if (s.reps != null) return `${s.reps} reps`;
-  if (s.durationSec != null) return `${s.durationSec}s`;
+  if (s.durationSec != null) return fmtSeconds(s.durationSec);
   return "—";
 }
 
 /**
  * A gentle progressive-overload nudge for the current set, from the last time
- * the user did this exercise. Weighted → +2.5 kg once reps are hit; bodyweight
+ * the user did this exercise. Weighted → +2.5 kg or +5 lb once reps are hit; bodyweight
  * reps → +1–2 reps. Returns undefined when there's no useful history.
  */
 export function overloadSuggestion(
   last: SetActual | undefined,
   prescribed: { reps?: number | null; weightKg?: number | null; durationSec?: number | null },
+  units: Profile["units"] = "metric",
 ): string | undefined {
   if (!last) return undefined;
   if (last.weightKg != null && last.reps != null) {
     const targetReps = prescribed.reps ?? last.reps;
-    if (last.reps >= targetReps) return `Try ${last.weightKg + 2.5} kg`;
-    return `Aim for ${targetReps} reps at ${last.weightKg} kg`;
+    const more = liftToDisplay(last.weightKg, units) + (units === "imperial" ? 5 : 2.5);
+    if (last.reps >= targetReps) return `Try ${fmtLift(liftToKg(more, units), units)}`;
+    return `Aim for ${targetReps} reps at ${fmtLift(last.weightKg, units)}`;
   }
   if (last.reps != null) return `Beat ${last.reps} — try ${last.reps + 1}`;
-  if (last.durationSec != null) return `Hold past ${last.durationSec}s`;
+  if (last.durationSec != null) return `Hold past ${fmtSeconds(last.durationSec)}`;
   return undefined;
 }
 
@@ -81,12 +87,12 @@ export function summarize(byExercise: ExerciseActual[]): SessionStats {
   return { totalSets, totalReps, totalVolumeKg, totalWorkSec };
 }
 
-/** A personal record beaten in the session just finished: the heaviest
- *  weight, most reps, or longest hold yet recorded for that movement. */
+/** A personal record beaten in the session just finished: the heaviest weight,
+ *  most reps, longest hold or fastest time yet recorded for that movement. */
 export interface PR {
   exerciseKey: string;
   name: string;
-  kind: "weight" | "reps" | "hold";
+  kind: "weight" | "reps" | "hold" | "time";
   value: number;
 }
 
@@ -108,17 +114,29 @@ const bestInHistory = (
   return best;
 };
 
+const shortest = (sets: SetActual[]) => Math.min(...sets.map((s) => s.durationSec || Infinity));
+
 /**
  * Personal records set in `session` versus everything in `priorSessions`.
- * Heaviest weight, most reps at bodyweight, or longest hold — whichever the
- * exercise is measured by — when this session beat the prior best.
+ * Heaviest weight, most reps at bodyweight, or longest hold, whichever the
+ * exercise is measured by, when this session beat the prior best. `faster`
+ * names the exercises (by key) where the shortest time wins.
  */
 export function detectPRs(
   session: ExerciseActual[],
   priorSessions: WorkoutSession[],
+  faster: readonly string[] = [],
 ): PR[] {
   const prs: PR[] = [];
   for (const ex of session) {
+    if (faster.includes(ex.exerciseKey)) {
+      const time = shortest(ex.sets);
+      const best = shortest(
+        priorSessions.flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
+      );
+      if (time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
+      if (Number.isFinite(time)) continue;
+    }
     const maxWeight = Math.max(0, ...ex.sets.map((s) => s.weightKg ?? 0));
     const maxReps = Math.max(0, ...ex.sets.filter((s) => s.weightKg == null).map((s) => s.reps ?? 0));
     const maxHold = Math.max(0, ...ex.sets.map((s) => s.durationSec ?? 0));

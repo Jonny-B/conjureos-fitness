@@ -10,6 +10,7 @@
 import type { CardioActual, Exercise, ExerciseActual, ExerciseSet, Workout, WorkoutSession } from "../types";
 import { newId } from "../data/id";
 import { todayISO } from "./diary";
+import { normalizeExerciseKey } from "./explainers/normalizeKey";
 import { INJURY_REGIONS, isExerciseExcluded, isRunExcluded } from "./safety/injuryExclusions";
 
 let n = 0;
@@ -106,6 +107,8 @@ export type PlayerStep =
       durationSec: number | null;
       weightKg?: number;
       notes?: string;
+      /** A test done for time: a stopwatch counts up, whatever was prescribed. */
+      stopwatch?: true;
     }
   | { kind: "rest"; durationSec: number; nextExerciseName: string };
 
@@ -121,6 +124,7 @@ export function newSessionFrom(
   benchmarkId?: string,
   benchmarkIds?: string[],
   elapsedSec?: number,
+  endedAt = Date.now(),
 ): WorkoutSession {
   const planned: ExerciseSet[] = workout.exercises.flatMap((e) => e.sets);
   const actual: ExerciseSet[] = byExercise.flatMap((e) =>
@@ -133,7 +137,7 @@ export function newSessionFrom(
   );
   return {
     id: newId(),
-    date: todayISO(),
+    date: todayISO(new Date(endedAt)),
     workoutId: workout.id,
     workoutName: workout.name,
     planned,
@@ -143,7 +147,7 @@ export function newSessionFrom(
     ...(benchmarkId ? { benchmarkId } : {}),
     ...(benchmarkIds && benchmarkIds.length ? { benchmarkIds } : {}),
     ...(elapsedSec && elapsedSec > 0 ? { durationSec: Math.round(elapsedSec) } : {}),
-    completedAt: new Date().toISOString(),
+    completedAt: new Date(endedAt).toISOString(),
   };
 }
 
@@ -170,8 +174,9 @@ export function newCardioSession(
   };
 }
 
-/** Flatten a workout into the ordered work/rest steps the player walks. */
-export function buildSteps(workout: Workout): PlayerStep[] {
+/** Flatten a workout into the ordered work/rest steps the player walks. `timed`
+ *  names (by exercise key) the ones to put a stopwatch on. */
+export function buildSteps(workout: Workout, timed: readonly string[] = []): PlayerStep[] {
   const steps: PlayerStep[] = [];
   const exercises = workout.exercises;
   for (let ei = 0; ei < exercises.length; ei++) {
@@ -188,6 +193,7 @@ export function buildSteps(workout: Workout): PlayerStep[] {
         durationSec: set.durationSec,
         weightKg: set.weightKg,
         notes: exercise.notes,
+        ...(timed.includes(normalizeExerciseKey(exercise.name)) ? { stopwatch: true as const } : {}),
       });
       const isLastStep = ei === exercises.length - 1 && si === exercise.sets.length - 1;
       if (set.restSec > 0 && !isLastStep) {

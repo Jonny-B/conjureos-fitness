@@ -223,6 +223,12 @@ const maxOf = (nums: (number | undefined)[]): number | null => {
   return vals.length ? Math.max(...vals) : null;
 };
 
+/** The best of several timed tries: the shortest when faster is better. */
+const bestTime = (sets: { durationSec?: number }[], faster: boolean): number | null => {
+  const best = maxOf(sets.map((s) => (faster && s.durationSec != null ? -s.durationSec : s.durationSec)));
+  return best == null ? null : Math.abs(best);
+};
+
 /**
  * The single comparable value a finished session contributes to a benchmark, or
  * null if the session doesn't measure it. Strength metrics read the best set of
@@ -241,7 +247,7 @@ export function measureSession(benchmark: Benchmark, session: WorkoutSession): n
         : benchmark.metric === "weightKg"
           ? maxOf(ex.sets.map((s) => s.weightKg))
           : benchmark.metric === "durationSec"
-            ? maxOf(ex.sets.map((s) => s.durationSec))
+            ? bestTime(ex.sets, lowerIsBetter(benchmark))
             : null;
     if (keyed != null) return keyed;
   }
@@ -307,4 +313,12 @@ export function benchmarkProgress(b: Benchmark): number | null {
       : latest / b.target
     : (latest - b.baseline) / (b.target - b.baseline);
   return Math.max(0, Math.min(1, frac));
+}
+
+/** The tests in `ids` that are done for time, by exercise key: the player puts a
+ *  stopwatch on these. */
+export function timedTests(program: WorkoutProgram | null | undefined, ids: readonly string[]): string[] {
+  return (program?.benchmarks ?? [])
+    .filter((b) => b.metric === "durationSec" && ids.includes(b.id))
+    .map((b) => b.exerciseKey);
 }

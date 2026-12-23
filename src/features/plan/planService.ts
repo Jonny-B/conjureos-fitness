@@ -44,6 +44,7 @@ import { refitPlan } from "./refit";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
+import { todayISO } from "../diary";
 import { fmtWeight } from "../units";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 
@@ -592,7 +593,7 @@ export async function recordManualBenchmarkEntry(
 
   const session: WorkoutSession = {
     id: newId(),
-    date: now.slice(0, 10),
+    date: todayISO(),
     planned: [],
     actual: [],
     reprompts: [],

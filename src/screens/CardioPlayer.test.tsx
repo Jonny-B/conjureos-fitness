@@ -6,15 +6,19 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Workout } from "../types";
+import type { LocationSample } from "../bridge/location";
+import { simulate, type Sim } from "../features/cardio/simulate";
+import type { CardioActual, Profile, Workout } from "../types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let fail: ((m: string) => void) | undefined;
+let fix: ((s: LocationSample) => void) | undefined;
 vi.mock("../bridge/location", async (orig) => ({
   ...(await orig<typeof import("../bridge/location")>()),
   isLocationAvailable: () => true,
-  watchLocation: (_on: unknown, onError?: (m: string) => void) => {
+  watchLocation: (on: (s: LocationSample) => void, onError?: (m: string) => void) => {
+    fix = on;
     fail = onError;
     return () => {};
   },
@@ -29,6 +33,7 @@ afterEach(() => {
   host?.remove();
   host = null;
   fail = undefined;
+  vi.useRealTimers();
 });
 
 const buttonWith = (text: string) =>
@@ -52,5 +57,48 @@ describe("CardioPlayer without GPS permission", () => {
     await act(async () => void buttonWith("Enter distance by hand")!.click());
     expect(host.querySelector(".cardio-player")).not.toBeNull();
     expect(host.textContent).not.toContain("Can't get your location");
+  });
+});
+
+describe("CardioPlayer with GPS", () => {
+  /** Start, live through `sim`, and hand back what Finish saves. */
+  async function run(sim: Sim, units: Profile["units"] = "metric"): Promise<{ screen: string; saved: CardioActual }> {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const onFinish = vi.fn();
+    host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<CardioPlayer workout={WORKOUT} units={units} onFinish={onFinish} onCancel={() => {}} />);
+    });
+    await act(async () => void buttonWith("Start")!.click());
+    let clock = 0;
+    await act(async () => {
+      for (const f of simulate(sim).fixes) {
+        vi.advanceTimersByTime(f.t - clock);
+        clock = f.t;
+        fix!(f);
+      }
+    });
+    const screen = host.textContent!;
+    await act(async () => void buttonWith("Finish")!.click());
+    return { screen, saved: onFinish.mock.calls[0]![0] };
+  }
+
+  it("records a walk on the phone, and keeps the clock going (bug hunt D8 F1)", async () => {
+    const { screen, saved } = await run({ legs: [{ kmh: 5, sec: 600 }], every: 2.5, accuracy: 10 });
+    expect(saved.distanceKm).toBeGreaterThan(0.79);
+    expect(saved.distanceKm).toBeLessThan(0.87);
+    expect(saved.durationSec).toBeGreaterThan(590);
+    expect(screen).not.toContain("Auto-paused");
+  });
+
+  it("times each mile for someone who uses miles (bug hunt D8 F15)", async () => {
+    // 12 km/h is 8:03 a mile; 5 km is 3.1 miles.
+    const { screen, saved } = await run({ legs: [{ kmh: 12, sec: 1500 }], every: 2.5, accuracy: 5, noise: 0 }, "imperial");
+    expect(screen).toMatch(/mi 1 · 8:0[2-4]/);
+    expect(screen).toContain("mi 3");
+    expect(screen).not.toContain("mi 4");
+    expect(saved.splits).toHaveLength(4); // kept by the kilometre
   });
 });

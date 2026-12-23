@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Benchmark, WorkoutSession } from "../../types";
-import { benchmarkProgress, lowerIsBetter, parseProgram, recordBenchmarkResult } from "./program";
+import { benchmarkProgress, lowerIsBetter, measureSession, parseProgram, recordBenchmarkResult, timedTests } from "./program";
 import { fallbackProgram } from "./fallbackTemplates";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 
@@ -166,5 +166,36 @@ describe("benchmarkProgress", () => {
     const plank = { name: "Plank", metric: "durationSec", lowerIsBetter: true, target: 120 } as const;
     expect(benchmarkProgress(b(plank, 60, 90))).toBeCloseTo(0.5);
     expect(benchmarkProgress(b(plank, 60, 130))).toBe(1);
+  });
+});
+
+describe("several timed tries in one workout (bug hunt D8 F7)", () => {
+  const test = (name: string, metric: Benchmark["metric"], lower: boolean): Benchmark => ({
+    id: name,
+    name,
+    exerciseKey: normalizeExerciseKey(name),
+    metric,
+    target: 100,
+    unit: "sec",
+    baseline: null,
+    history: [],
+    ...(lower ? { lowerIsBetter: true } : {}),
+  });
+  const session = (name: string, ...secs: number[]) =>
+    ({
+      byExercise: [
+        { exerciseKey: normalizeExerciseKey(name), name, sets: secs.map((durationSec) => ({ durationSec, startedAt: T, completedAt: T })) },
+      ],
+    }) as unknown as WorkoutSession;
+
+  it("takes the fastest run and the longest hold", () => {
+    expect(measureSession(test("400m run", "durationSec", true), session("400m run", 95, 90, 99))).toBe(90);
+    expect(measureSession(test("Plank", "durationSec", false), session("Plank", 60, 75, 40))).toBe(75);
+  });
+
+  it("puts a stopwatch on the timed tests of the workout, and nothing else", () => {
+    const program = { workouts: [], benchmarks: [test("400m run", "durationSec", true), test("Plank", "durationSec", false), test("Squat", "weightKg", false)] };
+    expect(timedTests(program, ["400m run", "Squat"])).toEqual([normalizeExerciseKey("400m run")]);
+    expect(timedTests(null, ["400m run"])).toEqual([]);
   });
 });

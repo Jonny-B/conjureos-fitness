@@ -2501,6 +2501,18 @@ button.home-card {
 button.home-card:hover {
   border-color: var(--accent);
 }
+.unfinished-card h2 {
+  margin: 2px 0;
+  font-size: 18px;
+}
+.unfinished-card p {
+  margin: 0;
+}
+.unfinished-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
 .home-card-head {
   display: flex;
   align-items: center;
@@ -2942,12 +2954,18 @@ button.home-card:hover {
 .summary-ex-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .summary-ex-sets { display: flex; flex-wrap: wrap; gap: 6px; }
 .summary-set {
-  font-size: 12px;
-  padding: 2px 8px;
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 12px;
   border-radius: 999px;
+  border: 1px solid var(--line);
   background: var(--bg-3);
-  color: var(--muted);
+  color: var(--text);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.summary-set:hover {
+  border-color: var(--accent);
 }
 
 /* ── S1/S2: setup wizard + Home banner ────────────────────────────────── */
