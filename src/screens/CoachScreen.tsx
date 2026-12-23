@@ -141,7 +141,8 @@ export function CoachScreen({
       };
       roundRef.current = outcome.proposal ? roundRef.current + 1 : 0;
       setMessages([...withUser, assistant]);
-      await editCoachHistory((items) => [...items, assistant]);
+      // A chat cleared in Settings meanwhile stays cleared.
+      await editCoachHistory((items) => (items.length ? [...items, assistant] : items));
       return null;
     } catch (err) {
       // Nothing sent, or the answer thrown away: nothing of it is shown or kept.

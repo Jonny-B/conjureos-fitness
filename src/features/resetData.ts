@@ -7,8 +7,9 @@
  * settings/units, and the ACTIVE plan — those aren't histories, and the cog
  * already has "Start a new plan" for replacing the plan itself.
  *
- * Every clear is best-effort per store (a failure in one store never blocks
- * the others) and idempotent — clearing an already-empty history is a no-op.
+ * A clear that did not happen throws, so the row never says it did; clearing
+ * everything still tries every store first. Clearing an already-empty history
+ * is a no-op.
  */
 
 import { getRepository } from "../data/repository";
@@ -47,35 +48,39 @@ export const HISTORY_ITEMS: { kind: HistoryKind; label: string; desc: string }[]
   { kind: "planHistory", label: "Past plans", desc: "Only the archive of previous plans" },
 ];
 
-const rm = (path: string) => vfs.rm(path).catch(() => {});
+/** Delete a file. One that is not there is cleared already. */
+async function rm(path: string): Promise<void> {
+  try {
+    await vfs.rm(path);
+  } catch (err) {
+    if (await vfs.exists(path)) throw err;
+  }
+}
 
 /**
  * Permanently delete one slice of the user's history. DESTRUCTIVE and not
- * undoable — callers must confirm first.
- *
- * Never rejects: each underlying delete is best-effort, so one unavailable
- * store can't leave the rest of a "clear all" half-applied.
+ * undoable — callers must confirm first. Rejects when it could not be deleted.
  */
 export async function clearHistory(kind: HistoryKind): Promise<void> {
   const repo = await getRepository();
   switch (kind) {
     case "diary":
-      await repo.clearDiary().catch(() => {});
+      await repo.clearDiary();
       return;
     case "weights":
-      await repo.clearWeights().catch(() => {});
+      await repo.clearWeights();
       return;
     case "workouts":
-      await repo.clearWorkoutHistory().catch(() => {});
+      await repo.clearWorkoutHistory();
       return;
     case "sleep":
-      await repo.clearSleep().catch(() => {});
+      await repo.clearSleep();
       return;
     case "water":
-      await repo.clearWater().catch(() => {});
+      await repo.clearWater();
       return;
     case "symptoms":
-      await repo.clearSymptoms().catch(() => {});
+      await repo.clearSymptoms();
       return;
     case "coachChat":
       // The Q&A thread behind the home screen's ask box.
@@ -92,7 +97,7 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
       // The ACTIVE plan. Nothing here used to clear it — "Past plans" only ever
       // removed the archive — so a user who cleared everything still landed on
       // the Plan tab with their old plan intact.
-      await repo.clearPlan().catch(() => {});
+      await repo.clearPlan();
       // The trainer's memory is a narrative ABOUT the plan, so it goes with
       // it — and while the coach is paused its own row is hidden, making this
       // the only way to reach the stale text. The chat thread is deliberately
@@ -104,12 +109,14 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
 }
 
 /** Clear every history above (plus the food-lookup cache, which is derived
- *  data and pointless to keep once the diary is gone). */
+ *  data and pointless to keep once the diary is gone). One that cannot be
+ *  cleared does not stop the rest; it rejects at the end. */
 export async function clearAllHistories(): Promise<void> {
-  for (const item of HISTORY_ITEMS) {
-    await clearHistory(item.kind);
+  const failed: unknown[] = [];
+  for (const clear of [...HISTORY_ITEMS.map((i) => () => clearHistory(i.kind)), () => rm("food-cache.json")]) {
+    await clear().catch((err) => failed.push(err));
   }
-  await rm("food-cache.json");
+  if (failed.length) throw failed[0];
 }
 
 /** Slices belonging to the paused coach + workout features (see features/flags). */
