@@ -134,6 +134,8 @@ export interface CoachChatItem {
   proposal?: CoachProposal;
   /** True once the user has answered this proposal (locks the card). */
   answered?: boolean;
+  /** On a user item: they said nothing in it has to go into their plan. */
+  settled?: boolean;
 }
 
 /** A small program change a check-in suggests. Nothing is applied until the
@@ -151,6 +153,8 @@ export interface CheckinChange {
 /** Result of an evaluation or chat turn. */
 export interface CoachOutcome {
   reply: string;
+  /** The reply is the app's own words: the coach said nothing. */
+  fromApp?: boolean;
   /** Set when a validated plan adjustment was applied and persisted. */
   planUpdate?: { plan: Plan; summary: string };
   /** Set when the coach wants a change but is ASKING first — the UI renders it

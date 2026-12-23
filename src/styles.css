@@ -3446,6 +3446,13 @@ input[type="date"].text-input {
   gap: 12px;
 }
 .coach-unanswered .link-btn { flex: none; min-height: 44px; }
+/* What they wrote belongs in their plan's safety answers. */
+.not-in-plan { flex: none; font-size: 14px; }
+.not-in-plan strong { color: var(--text); }
+.not-in-plan p { margin: 4px 0 0; }
+.not-in-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.not-in-plan-actions .btn { min-height: 44px; }
+.not-in-plan-actions .link-btn { min-height: 44px; }
 /* Red-flag words: read this before anything goes to the coach. */
 .stop-notice { flex: none; margin: 8px 0 12px; font-size: 14px; scroll-margin-top: 8px; }
 .stop-notice:focus { outline: none; }

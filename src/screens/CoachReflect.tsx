@@ -19,15 +19,19 @@ export function CoachReflect({
   session,
   onDone,
   onPlanChange,
+  onEditPlan,
 }: {
   session: WorkoutSession;
   onDone: () => void;
   onPlanChange: (plan: Plan) => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan?: () => void;
 }) {
   const [questions, setQuestions] = useState<CoachQuestion[] | null>(null);
   const [ctx, setCtx] = useState<CoachContext | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<CoachOutcome | null>(null);
+  const [sent, setSent] = useState<CoachAnswer[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -53,6 +57,7 @@ export function CoachReflect({
   const submit = async (answers: CoachAnswer[]) => {
     if (!ctx || answers.length === 0) return onDone();
     setBusy(true);
+    setSent(answers);
     try {
       setOutcome(await evaluateCheckin("workout", answers, ctx));
     } catch {
@@ -70,7 +75,14 @@ export function CoachReflect({
       </div>
 
       {outcome ? (
-        <CheckinReply outcome={outcome} onPlanChange={onPlanChange} onDone={onDone} />
+        <CheckinReply
+          outcome={outcome}
+          answers={sent}
+          plan={ctx?.plan ?? null}
+          onEditPlan={onEditPlan}
+          onPlanChange={onPlanChange}
+          onDone={onDone}
+        />
       ) : questions == null ? (
         <div className="center-fill">
           <div className="spinner" />

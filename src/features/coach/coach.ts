@@ -37,7 +37,7 @@ const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises
 
 const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
 
-const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury.`;
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -89,6 +89,11 @@ function keep(collecting: number): void {
   if (!stillCollecting(collecting)) throw new AiNotAgreedError("withdrawn");
 }
 
+/** Under a check-in nobody read. */
+const NOT_READ = "Your check-in is saved. The coach could not be reached, so it has not read it.";
+/** The AI answered, but not in a way the app can read or show. */
+const NO_ANSWER = "Your check-in is saved. The coach's answer did not come through.";
+
 const metricsFrom = (answers: CoachAnswer[]): CoachMetric[] => {
   const now = new Date().toISOString();
   const date = todayISO();
@@ -123,9 +128,10 @@ export async function evaluateCheckin(
 
   if (!isAiAvailable()) {
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: NOT_READ, fromApp: true };
   }
 
+  let answered = false;
   try {
     const raw = await completeUnderAgreement({
       system: EVAL_SYSTEM,
@@ -138,11 +144,11 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
+    answered = true;
     const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
       typeof v === "string" ? withoutMarkdown(v) : v,
     ) as Record<string, unknown>;
-    const reply =
-      typeof o.reply === "string" && o.reply.trim() ? o.reply.trim() : "Logged — thanks for checking in.";
+    const reply = typeof o.reply === "string" ? o.reply.trim() : "";
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
@@ -167,13 +173,13 @@ export async function evaluateCheckin(
       metrics,
       events: [{ at, kind: eventKind, text: eventText }],
     });
-    return { reply, ...(change ? { change } : {}) };
+    return { ...(reply ? { reply } : { reply: NO_ANSWER, fromApp: true }), ...(change ? { change } : {}) };
   } catch (err) {
     // Withdrawn since the check-in was submitted: not even the check-in.
     if (isAiNotAgreed(err)) throw err;
     keep(collecting);
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: answered ? NO_ANSWER : NOT_READ, fromApp: true };
   }
 }
 

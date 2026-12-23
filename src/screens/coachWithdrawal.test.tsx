@@ -160,7 +160,7 @@ async function withdraw() {
 describe("CoachScreen", () => {
   async function coach(onPlanChange: (p: Plan) => void, prompt: string) {
     const { CoachScreen } = await import("./CoachScreen");
-    await render(<CoachScreen onPlanChange={onPlanChange} initialPrompt={prompt} />);
+    await render(<CoachScreen plan={null} onEditPlan={() => {}} onPlanChange={onPlanChange} initialPrompt={prompt} />);
   }
 
   it("records no turn and hands back no plan from an answer that lands after the withdrawal", async () => {
@@ -199,7 +199,7 @@ describe("the coach's answer to a proposal", () => {
     ]);
     const out = pending();
     const { CoachScreen } = await import("./CoachScreen");
-    await render(<CoachScreen onPlanChange={onPlanChange} />);
+    await render(<CoachScreen plan={null} onEditPlan={() => {}} onPlanChange={onPlanChange} />);
     const input = container.querySelector<HTMLInputElement | HTMLTextAreaElement>("[placeholder='Message your coach']")!;
     const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     act(() => {

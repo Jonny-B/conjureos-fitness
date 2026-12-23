@@ -93,6 +93,7 @@ export function WorkoutRunner({
   onPlanChange,
   onExit,
   onEditWorkouts,
+  onEditPlan,
   saved,
   shown = true,
 }: {
@@ -109,6 +110,8 @@ export function WorkoutRunner({
   onPlanChange: (plan: Plan | null) => void;
   onExit: () => void;
   onEditWorkouts?: () => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan?: () => void;
   /** The unfinished workout to pick up. */
   saved?: Unfinished;
   /** False while another tab covers it. */
@@ -240,7 +243,7 @@ export function WorkoutRunner({
   }
 
   if (view.screen === "reflect") {
-    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} />;
+    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />;
   }
 
   return (

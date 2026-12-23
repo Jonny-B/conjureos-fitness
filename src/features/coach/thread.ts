@@ -8,6 +8,8 @@
 import type { ChatMessage } from "../../bridge/ai";
 import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
 import { persistTellingOnce } from "../../data/saveFailure";
+import type { Plan } from "../../types";
+import { alsoTold, notInPlan, toldSafety, type ToldSafety } from "../safety/toldSafety";
 import type { CoachChatItem, CoachProposal } from "./model";
 
 export const CHAT_PATH = "coach-chat.json";
@@ -36,6 +38,32 @@ export function hasPendingProposal(items: CoachChatItem[]): boolean {
 export function markAnswered(items: CoachChatItem[]): CoachChatItem[] {
   return items.map((m, i) => (i === items.length - 1 && m.proposal && !m.answered ? { ...m, answered: true } : m));
 }
+
+/** What the coach said or asked in an item, for reading the answer to it. */
+export function askedIn(item: CoachChatItem | undefined): string {
+  return item?.role === "assistant" ? `${item.content}\n${item.proposal?.question ?? ""}` : "";
+}
+
+/** What the person told the coach that their plan does not have, and the last
+ *  message (by index) that tells it. Null when there is nothing. */
+export function toldNotInPlan(items: CoachChatItem[], plan: Plan | null): { at: number; left: ToldSafety } | null {
+  let at = -1;
+  let left: ToldSafety | null = null;
+  items.forEach((m, i) => {
+    if (m.role !== "user" || m.settled) return;
+    const here = notInPlan(toldSafety(m.content, askedIn(items[i - 1])), plan);
+    if (!here) return;
+    at = i;
+    left = alsoTold(left, here);
+  });
+  return left && { at, left };
+}
+
+/** The person said none of it has to go into their plan: not asked again. */
+export const settleTold = (items: CoachChatItem[]): CoachChatItem[] =>
+  items.map((m, i) =>
+    m.role === "user" && !m.settled && toldSafety(m.content, askedIn(items[i - 1])) ? { ...m, settled: true } : m,
+  );
 
 async function readThread(): Promise<CoachChatItem[]> {
   const raw = await readJsonToEdit<CoachChatItem[]>(CHAT_PATH);

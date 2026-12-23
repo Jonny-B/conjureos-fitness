@@ -269,3 +269,33 @@ describe("a check-in asks before it changes the program (bug hunt D8 F11)", () =
     expect(system).toMatch(/asks them first/);
   });
 });
+
+describe("a check-in nobody read is not said to have been read (bug hunt D8 review 2 M2)", () => {
+  const answers = [{ id: "w_pain", question: "Any aches?", value: "my knee gave way" }];
+  const kept = async () => (await loadMemory()).events.map((e) => e.text);
+
+  it("the coach could not be reached: it says so, in the app's own words", async () => {
+    complete.mockRejectedValueOnce(new Error("offline"));
+    const out = await evaluateCheckin("day", answers, ctx);
+    expect(out).toEqual({
+      reply: "Your check-in is saved. The coach could not be reached, so it has not read it.",
+      fromApp: true,
+    });
+    expect(await kept()).toEqual(["Any aches? → my knee gave way"]);
+  });
+
+  it.each(["not JSON at all", '{"notes":[]}'])("an answer without a reply (%s) is no praise", async (raw) => {
+    complete.mockResolvedValueOnce(raw);
+    const out = await evaluateCheckin("workout", answers, ctx);
+    expect(out).toEqual({ reply: "Your check-in is saved. The coach's answer did not come through.", fromApp: true });
+    expect(await kept()).toEqual(["Any aches? → my knee gave way"]);
+  });
+});
+
+it("told something the plan does not have, the coach is to say so and suggest nothing (bug hunt D8 review 2 M3)", async () => {
+  complete.mockResolvedValue("ok");
+  await coachChat([{ role: "user", content: "I'm pregnant" }], ctx);
+  await evaluateCheckin("day", [], ctx);
+  for (const [req] of complete.mock.calls as unknown as [{ system: string }][])
+    expect(req.system).toMatch(/say that their plan does not know it yet and that they add it under Plan, Edit plan\. Suggest no exercise until then\./);
+});

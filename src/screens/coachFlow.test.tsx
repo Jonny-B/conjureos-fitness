@@ -166,7 +166,7 @@ const chat = () => JSON.parse(files["coach-chat.json"] ?? "[]") as { role: strin
 
 async function openCoach(onPlanChange: (p: Plan) => void = () => {}, initialPrompt?: string) {
   const { CoachScreen } = await import("./CoachScreen");
-  await render(<CoachScreen onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
+  await render(<CoachScreen plan={null} onEditPlan={() => {}} onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
 }
 const leave = () => render(<div />);
 

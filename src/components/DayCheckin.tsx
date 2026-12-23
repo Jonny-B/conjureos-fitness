@@ -49,6 +49,7 @@ export function DayCheckinSheet({
   onClose,
   onComplete,
   onPlanChange,
+  onEditPlan,
 }: {
   /** The day being checked in (today). */
   date: string;
@@ -56,11 +57,14 @@ export function DayCheckinSheet({
   /** Called once the check-in has been saved (banner should go away). */
   onComplete: () => void;
   onPlanChange: (plan: Plan) => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan: () => void;
 }) {
   const [questions, setQuestions] = useState<CoachQuestion[] | null>(null);
   const [ctx, setCtx] = useState<CoachContext | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<CoachOutcome | null>(null);
+  const [sent, setSent] = useState<CoachAnswer[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -88,6 +92,7 @@ export function DayCheckinSheet({
   const submit = async (answers: CoachAnswer[]) => {
     if (!ctx || answers.length === 0) return onClose();
     setBusy(true);
+    setSent(answers);
     try {
       const repo = await getRepository();
       await persist(
@@ -118,7 +123,14 @@ export function DayCheckinSheet({
 
         <div className="sheet-body">
           {outcome ? (
-            <CheckinReply outcome={outcome} onPlanChange={onPlanChange} onDone={onClose} />
+            <CheckinReply
+              outcome={outcome}
+              answers={sent}
+              plan={ctx?.plan ?? null}
+              onEditPlan={onEditPlan}
+              onPlanChange={onPlanChange}
+              onDone={onClose}
+            />
           ) : questions == null ? (
             <div className="center-fill">
               <div className="spinner" />

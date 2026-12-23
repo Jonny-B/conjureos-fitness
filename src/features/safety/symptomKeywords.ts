@@ -145,10 +145,10 @@ const PART_CLEARED = new RegExp(
 const BAD = /\b(?:not|isnt|wasnt|didnt|sore|hurt|ach|tight)\w*/;
 
 /** An offer, not a question about how they feel. */
-const OFFER = /\b(?:want (?:me|to)|would you like|shall|should (?:we|i)|ready to|prefer|focus|to train)\b/;
-const ABOUT_PAIN = /\b(?:pains?|painful|aches?|aching|hurts?|hurting|sore|soreness|discomfort|symptoms?|niggles?)\b/;
+export const OFFER = /\b(?:want (?:me|to)|would you like|shall|should (?:we|i)|ready to|prefer|focus|to train)\b/;
+export const ABOUT_PAIN = /\b(?:pains?|painful|aches?|aching|hurts?|hurting|sore|soreness|discomfort|symptoms?|niggles?)\b/;
 const IF_GONE = /\b(?:gone|go away|goes away|went away|stop(?:ped)?|settled?|eased?|better|passed|cleared)\b/;
-const YES =
+export const YES =
   /^\W*(?:yes|yeah|yea|yep|yup|ya|y|a (?:bit|little|touch|lot)|slight\w*|some|sometimes|somewhat|kind ?(?:of|a)|sort of|i (?:did|do|am|was|have|had)|it (?:did|does|was|is)|maybe|occasionally|once|twice|only|just|mild\w*|both|definitely|very|quite|really|often|still|sure|unfortunately|during|after|when|at the)\b/;
 const NO = /^\W*(?:no|nope|nah|not|still)\b/;
 
@@ -168,7 +168,7 @@ function answerSymptom(answer: string, question: string): string | null {
   return null;
 }
 
-const plain = (s: string): string =>
+export const plain = (s: string): string =>
   s
     .toLowerCase()
     .replace(/['’‘`]/g, "")

@@ -15,6 +15,8 @@ import type {
 } from "../types";
 import { INJURY_REGIONS } from "../features/safety/injuryExclusions";
 import { requiresLoggingOnly, resolveSafeMode } from "../features/safety/intakeGate";
+import { alsoTold, notInPlan, toldSafety } from "../features/safety/toldSafety";
+import { toldAsIf } from "../components/NotInPlan";
 import { activityForDaysPerWeek, daysPerWeekForActivity, deriveDirection, recommendGoals } from "../features/goals";
 import { fmtSeconds } from "../features/units";
 import { shiftDate, todayISO } from "../features/diary";
@@ -193,6 +195,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [stage, setStage] = useState<PlanStage | null>(null);
   const [tweakOpen, setTweakOpen] = useState(false);
   const [tweakText, setTweakText] = useState("");
+  /** Every tweak asked for so far. */
+  const [tweaks, setTweaks] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   // "Rebuild workouts" (program-only retry when the goals are AI but the
   // workouts fell back to the starter template).
@@ -237,6 +241,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     injuries: [...injuries],
     activityLevel: effectiveActivity,
   };
+  // What they wrote about their body that is not ticked, here and in a tweak.
+  const tweaked = notInPlan(toldSafety(`${tweaks}\n${tweakText}`), { safety: intake });
+  const wrote = alsoTold(notInPlan(toldSafety(goalText), { safety: intake }), tweaked);
   const gated = requiresLoggingOnly(intake);
   const effectiveMode = resolveSafeMode(mode, intake);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -533,6 +540,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             </div>
           )}
 
+          {wrote && (
+            <p className="notice" role="status">
+              You wrote something about this in your own words. If {toldAsIf(wrote)}, tick it here: the plan is built on
+              these answers.
+            </p>
+          )}
+
           <div className="wizard-nav">
             <button className="btn" onClick={() => setStep("mode")}>Back</button>
             <button className="btn primary" disabled={!inputsValid} onClick={() => setStep("inputs")}>
@@ -812,6 +826,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     className="btn block"
                     onClick={() => {
                       setTweakOpen(false);
+                      setTweaks((all) => `${all}\n${tweakText}`);
                       void runPreview(tweakText.trim());
                       setTweakText("");
                     }}
@@ -819,6 +834,16 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     Regenerate
                   </button>
                 </label>
+              )}
+
+              {tweaked && (
+                <div className="notice not-in-plan" role="status">
+                  <strong>Your plan does not know this yet</strong>
+                  <p>If {toldAsIf(tweaked)}, say so under About you. The plan is built on those answers.</p>
+                  <div className="not-in-plan-actions">
+                    <button className="btn" onClick={() => setStep("safety")}>Change my answers</button>
+                  </div>
+                </div>
               )}
 
               <div className="notice notice-soft disclaimer-inline">

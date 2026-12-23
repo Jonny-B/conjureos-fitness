@@ -492,6 +492,15 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner, plan]);
 
+  /** From something they told the coach: to the safety answers of the plan, or of
+   *  a new one. What was asked or answered there is not sent again on the way back. */
+  const openPlanAnswers = useCallback(() => {
+    setCheckinOpen(false);
+    setCoachInitialPrompt(null);
+    if (plan) editPlan();
+    else startNewPlan();
+  }, [plan, editPlan, startNewPlan]);
+
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
    * screen when that failed. Collection stops for the session either way, but
@@ -561,6 +570,7 @@ export function App() {
         onPlanChange={setPlan}
         onExit={closeRun}
         onEditWorkouts={() => openSettings("program")}
+        onEditPlan={openPlanAnswers}
       />
     </main>
   );
@@ -732,7 +742,7 @@ export function App() {
             onMutated={() => setNonce((n) => n + 1)}
           />
         ) : tab === "coach" && COACH_AND_WORKOUTS_ENABLED ? (
-          <CoachScreen onPlanChange={setPlan} initialPrompt={coachInitialPrompt} />
+          <CoachScreen plan={plan} onPlanChange={setPlan} onEditPlan={openPlanAnswers} initialPrompt={coachInitialPrompt} />
         ) : NUTRITION_ENABLED ? (
           diaryScreen
         ) : (
@@ -795,6 +805,7 @@ export function App() {
             setNonce((n) => n + 1);
           }}
           onPlanChange={setPlan}
+          onEditPlan={openPlanAnswers}
         />
       )}
 
