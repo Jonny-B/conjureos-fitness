@@ -321,4 +321,18 @@ describe("a set recorded wrong", () => {
     const [s] = await (await getRepository()).listWorkoutSessions(1);
     expect(s!.byExercise![0]!.sets.map((x) => x.weightKg)).toEqual([22.5]);
   });
+
+  it("takes more than 59 seconds as typed (bug hunt D8 S2)", async () => {
+    useClock();
+    await show(circuit(["Plank", [timed(60)]]));
+    await tap("Start workout");
+    await pass(61);
+    for (const [min, sec, shown] of [["0", "90", "1:30"], ["1", "75", "2:15"], ["", "45", "45s"]] as const) {
+      await tap("Change Plank, set 1");
+      await typeIn(field("Minutes"), min);
+      await typeIn(field("Seconds"), sec);
+      await tap(/^Save$/);
+      expect(summarySets()).toEqual([shown]);
+    }
+  });
 });
