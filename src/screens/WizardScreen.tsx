@@ -423,7 +423,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         <div className="mode-body wizard-step">
           <WizardHead n={2} title="About you" />
           <p className="muted small">
-            Everything about your body in one place. Nothing leaves your device.
+            Everything about your body in one place. To build your plan, the AI is told which
+            movements your injuries rule out, whether you are 60 or older, and whether the plan is
+            without workouts. The coach is told your safety answers and weight when you talk to it.
           </p>
 
           <div className="form-grid">

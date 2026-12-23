@@ -23,7 +23,7 @@
 import { readJson, writeJsonOrThrow } from "../bridge/vfs";
 import { withdrawChatAgreement, withdrawStaleChatAgreement } from "./chatConsent";
 
-export const HEALTH_CONSENT_VERSION = 1;
+export const HEALTH_CONSENT_VERSION = 2;
 /**
  * The agreement file. ConjureOS does not read it: `conjureos.aiAgreement` in
  * package.json names the separate one for ConjureOS Chat (chatConsent.ts),

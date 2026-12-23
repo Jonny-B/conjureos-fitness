@@ -173,9 +173,9 @@ export function SettingsSheet({
           <div className="section-label">Privacy</div>
           <div className="privacy-block">
             <p className="muted small">
-              Your data stays on your device and in your ConjureOS account. Building a plan,
-              talking to the coach and moving to your next group of workouts send what they need
-              to an AI, as the policy below describes.
+              Your data is kept on your device and in your ConjureOS account. Your plan, the
+              coach, check-ins, and tuning your plan after some workouts send what they need to an
+              AI. The policy below lists each one, what it sends and when.
             </p>
             {/* The journal's AI agreement (Find patterns, the food coach) only
                 exists while nutrition is on; with it off this block would

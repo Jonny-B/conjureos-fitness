@@ -252,7 +252,7 @@ describe("telling ConjureOS about the agreement", () => {
  */
 describe("the Chat agreement beside it", () => {
   const CHAT = "chat-consent.json";
-  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 
   it("is withdrawn with it: chat-consent.json is written null, and ConjureOS is told before either write", async () => {
     const c = await freshSession();
@@ -295,6 +295,19 @@ describe("the Chat agreement beside it", () => {
     expect(await c.withdrawHealthConsent()).toBe("not_saved");
   });
 
+  // Bug hunt D8 F8: both wordings moved on together. Chat asks again; it must
+  // not read as withdrawn, which would leave it off without a question.
+  it("is asked again, not withdrawn, when both were agreed to in an older wording", async () => {
+    const c = await freshSession();
+    const old = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+    files.set("health-consent.json", old);
+    files.set(CHAT, old);
+    expect(await c.loadHealthConsent()).toBe(false);
+    expect(await c.recordHealthConsent()).toBe(true);
+    expect(files.get(CHAT)).toBe(old);
+    expect(reports).toEqual([]);
+  });
+
   it("is left as it was by an agreement to keep health data", async () => {
     const c = await freshSession();
     expect(await c.recordHealthConsent()).toBe(true);
@@ -320,7 +333,7 @@ describe("the Chat agreement beside it", () => {
 describe("a Chat agreement left on file without the agreement to keep health data", () => {
   const CHAT = "chat-consent.json";
   const HEALTH = "health-consent.json";
-  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
   const healthAgreed = JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: HEALTH_CONSENT_VERSION });
 
   it("is withdrawn when a session finds that agreement not on file", async () => {

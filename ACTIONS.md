@@ -23,9 +23,9 @@ answer.
 - **Chat reads need both agreements as they stand.** ConjureOS Chat has its
   own yes or no, separate from the agreement to keep health data (PM decision
   2026-11-06), so a no to Chat costs nobody the app. `conjureos.aiAgreement`
-  in `package.json` names it (`chat-consent.json`, version 1), so ConjureOS
+  in `package.json` names it (`chat-consent.json`, version 2), so ConjureOS
   Chat and the orchestrator check it before any of this app's data reaches a
-  model (ConjureOS #1230). The file holds `{ acceptedAt, version: 1 }` when
+  model (ConjureOS #1230). The file holds `{ acceptedAt, version: 2 }` when
   allowed, `{ refusedAt }` after Don't allow, and `null` after a withdrawal.
   ConjureOS stamps a call with `__caller.forModel`: `true` for Chat or the
   orchestrator, `false` for another app. The stamp is taken off the params

@@ -22,6 +22,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatImage } from "../bridge/ai";
 import type { LiabilityAck, Plan, Profile, Workout, WorkoutSession } from "../types";
 import { DEFAULT_GOALS } from "../types";
+import { NUTRITION_ENABLED } from "./flags";
+import { AI_SENDS_ASKED, AI_SENDS_BY_ITSELF } from "./healthConsentCopy";
 import type { PlanInput } from "./plan/model";
 import { EMPTY_MEMORY, type CoachContext } from "./coach/model";
 
@@ -157,7 +159,7 @@ async function agree() {
  * a date is a withdrawal and a new agreement.
  */
 function elsewhere(acceptedAt: string | null) {
-  files["health-consent.json"] = acceptedAt ? JSON.stringify({ acceptedAt, version: 1 }) : "null";
+  files["health-consent.json"] = acceptedAt ? JSON.stringify({ acceptedAt, version: 2 }) : "null";
 }
 
 /** Another device withdraws (or withdraws and agrees again) while the request is out, then answer. */
@@ -545,5 +547,11 @@ describe("the gate is the one way to the AI", () => {
       "features/plan/generate.ts",
       "features/plan/groups.ts",
     ]);
+    // Bug hunt D8 F8: the agreement and the policy name every one a person can
+    // reach. The rest belong to the food features this app has switched off.
+    const FOOD_ONLY = ["features/coach/ask.ts", "features/foods/frontParse.ts", "features/foods/labelParse.ts", "features/naturalLanguage.ts"];
+    const told = new Set([...AI_SENDS_ASKED, ...AI_SENDS_BY_ITSELF].map((s) => s.from));
+    expect(NUTRITION_ENABLED).toBe(false);
+    expect([...told, ...FOOD_ONLY].sort()).toEqual(senders);
   });
 });

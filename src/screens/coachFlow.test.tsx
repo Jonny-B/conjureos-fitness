@@ -108,7 +108,7 @@ beforeEach(async () => {
     direction: "maintain", units: "metric",
   };
   // The coach is reachable only once the person agreed to keep health data.
-  files["health-consent.json"] = JSON.stringify({ acceptedAt: "2026-09-01T09:00:00.000Z", version: 1 });
+  files["health-consent.json"] = JSON.stringify({ acceptedAt: "2026-09-01T09:00:00.000Z", version: 2 });
   collection = await import("../features/healthConsent");
   expect(await collection.loadHealthConsent()).toBe(true);
   container = document.createElement("div");
