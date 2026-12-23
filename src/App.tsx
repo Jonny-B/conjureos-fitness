@@ -45,6 +45,7 @@ import { CoachScreen } from "./screens/CoachScreen";
 import { SettingsSheet, type SettingsView } from "./screens/SettingsSheet";
 import { AppHeader } from "./components/AppHeader";
 import { SaveFailedNotice } from "./components/SaveFailedNotice";
+import { sayNotSaved } from "./data/saveFailure";
 import {
   AddIcon,
   CalendarIcon,
@@ -424,7 +425,10 @@ export function App() {
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
     async (body: WizardBody, patch: PlanEdit) => {
-      if (!plan) return;
+      if (!plan) {
+        sayNotSaved("This plan was removed while you had it open, so your changes were not saved.");
+        return;
+      }
       const res = await modifyPlanInPlace(plan, body, patch, {
         currentProfile: profile,
         currentGoals: goals,
@@ -533,6 +537,7 @@ export function App() {
     return (
       <div className="app">
         {runner}
+        <SaveFailedNotice />
         <main className="screen">
           <WizardScreen
             onComplete={onWizardComplete}

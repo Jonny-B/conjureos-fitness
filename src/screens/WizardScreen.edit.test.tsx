@@ -9,6 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PROFILE, type Plan, type Profile, type SafetyIntake } from "../types";
 import type { PlanEdit } from "../features/plan/planService";
+import { dismissFailure, standingFailure } from "../data/saveFailure";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -102,6 +103,24 @@ describe("editing a plan keeps the safety answers", () => {
     expect(host.textContent).not.toContain("exactly where they are");
     await tap("Save changes");
     expect(onModify.mock.calls[0]![1]).toMatchObject({ safety: { injuries: ["shoulder"] }, daysPerWeek: 4 });
+  });
+
+  it("is saved once however often the button is pressed, and a failure is said", async () => {
+    dismissFailure();
+    let fail!: (e: Error) => void;
+    onModify.mockReturnValue(new Promise((_, no) => (fail = no)) as never);
+    await open(TRAINING);
+    await tap("Continue");
+    await tap("Review changes");
+    await act(async () => {
+      button("Save changes").click();
+      button("Save changes").click();
+    });
+    expect(onModify).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new Error("disk full")));
+    expect(standingFailure()).toBe("We couldn't save your plan. Please try again.");
+    await tap("Save changes");
+    expect(onModify).toHaveBeenCalledTimes(2);
   });
 
   it("still says nothing moves when nothing does", async () => {
