@@ -23,9 +23,9 @@ answer.
 - **Chat reads need both agreements as they stand.** ConjureOS Chat has its
   own yes or no, separate from the agreement to keep health data (PM decision
   2026-11-06), so a no to Chat costs nobody the app. `conjureos.aiAgreement`
-  in `package.json` names it (`chat-consent.json`, version 1), so ConjureOS
+  in `package.json` names it (`chat-consent.json`, version 2), so ConjureOS
   Chat and the orchestrator check it before any of this app's data reaches a
-  model (ConjureOS #1230). The file holds `{ acceptedAt, version: 1 }` when
+  model (ConjureOS #1230). The file holds `{ acceptedAt, version: 2 }` when
   allowed, `{ refusedAt }` after Don't allow, and `null` after a withdrawal.
   ConjureOS stamps a call with `__caller.forModel`: `true` for Chat or the
   orchestrator, `false` for another app. The stamp is taken off the params
@@ -42,8 +42,9 @@ answer.
   app to show its agreement, the agreement to keep health data comes first if
   it is not in place, and the Chat sheet follows it. Settings, under Privacy,
   has Allow and Withdraw for Chat.
-- **Answers come from this device.** Conjure Fitness keeps its data in its own
-  local store (no shared backend), so another device may answer differently.
+- **Answers come from this device's copy.** Devices on one account exchange what
+  they hold through a synced file (no shared backend), so another device may
+  answer differently until it has synced.
 - **Wearable workouts are not included.** Sessions synced from Apple Health or
   Health Connect are left out of the read actions. Conjure Health reads Apple
   Health itself, so including them would count those workouts twice.

@@ -7,9 +7,9 @@ import { describe, it, expect, vi } from "vitest";
 
 let releaseFirst: (() => void) | null = null;
 let reads = 0;
-const record = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 1 });
+const record = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 2 });
 
-const chatRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+const chatRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 
 vi.mock("./vfs", () => ({
   readJson: async <T,>(path: string, fallback: T): Promise<T> => {

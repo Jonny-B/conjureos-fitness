@@ -56,7 +56,8 @@ The app opens on **Home** and has four tabs: Home, Plan, Coach and Workouts.
   the days-per-week goal.
 - **Coach** — free-form chat, a check-in after a workout, and an evening "how
   did your day go?" banner (no notifications). It remembers what you tell it and
-  can make small, validated changes to the plan. It lives in this tab only; it
+  can make small, validated changes to the plan; one a check-in suggests waits
+  for your yes. It lives in this tab only; it
   is not in ConjureOS Chat.
 - **Workouts** — five built-in workouts (Full-Body Express, Core Finisher,
   Dumbbell Upper, Morning Run, Bike Ride) with a guided player (timed sets, rep
@@ -86,9 +87,12 @@ Three layers, so a contributor can run everything locally:
   (`ai.complete`, VFS, cross-app actions, location, native health), each with a
   mock or a no-op outside ConjureOS so the app runs under `npm run dev`.
 - **`src/data/`** — a single `Repository` interface. `MockRepository` is the
-  store this app uses: `localStorage` is authoritative on each device, with a
-  best-effort mirror in the VFS file `store.json`. `SupabaseRepository` is kept
-  but switched off (see Backend below).
+  store this app uses. It keeps the data in `localStorage` and in the VFS file
+  `store.json`, the account's copy, and merges the two
+  (`src/data/mergeStores.ts`) when the app opens, comes back to the front or
+  sees the file change, and before every write, so each device ends up with what
+  the others logged. `SupabaseRepository` is kept but switched off (see Backend
+  below).
 - **`src/features/`** + **`src/screens/`** — pure logic (plan and program
   generation, safety, coach, workout sequencing) and the React UI.
 

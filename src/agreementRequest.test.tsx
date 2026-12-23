@@ -158,7 +158,7 @@ async function click(label: string) {
 }
 
 const chatSheet = () => host.querySelector(".chat-consent");
-const agreedRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+const agreedRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 
 describe("when ConjureOS Chat asks Fitness to show its agreement", () => {
   it("says it is showing it while the agreement to keep health data is not given, that screen being up", async () => {
@@ -220,21 +220,21 @@ describe("when ConjureOS Chat asks Fitness to show its agreement", () => {
     }
   });
 
-  it("Allow writes { acceptedAt, version: 1 } and reports agreed after the write", async () => {
+  it("Allow writes { acceptedAt, version: 2 } and reports agreed after the write", async () => {
     onFile = true;
     await settle();
     await askNow();
     await click("Allow");
     const saved = JSON.parse(files.get(CHAT)!) as { acceptedAt: unknown; version: unknown };
     expect(typeof saved.acceptedAt).toBe("string");
-    expect(saved.version).toBe(1);
+    expect(saved.version).toBe(2);
     expect(reports.map((r) => r.state)).toEqual(["agreed"]);
     expect(reports[0]?.fileAtReport).not.toBeNull();
     expect(chatSheet()).toBeNull();
     expect(await askNow()).toBe(false);
   });
 
-  it("Don't allow writes { refusedAt, version: 1 } and reports refused before the write", async () => {
+  it("Don't allow writes { refusedAt, version: 2 } and reports refused before the write", async () => {
     onFile = true;
     await settle();
     await askNow();
@@ -242,7 +242,7 @@ describe("when ConjureOS Chat asks Fitness to show its agreement", () => {
     const saved = JSON.parse(files.get(CHAT)!) as { refusedAt: unknown; version: unknown };
     expect(typeof saved.refusedAt).toBe("string");
     // ConjureOS reads a refusal only with its version; without one it reads unknown and asks again.
-    expect(saved.version).toBe(1);
+    expect(saved.version).toBe(2);
     expect(Object.keys(saved).sort()).toEqual(["refusedAt", "version"]);
     expect(reports.map((r) => r.state)).toEqual(["refused"]);
     expect(reports[0]?.fileAtReport).toBeNull();

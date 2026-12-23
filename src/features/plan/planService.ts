@@ -20,21 +20,32 @@ import type {
   PlanGoal,
   PlanTargets,
   Profile,
+  SafetyIntake,
   WorkoutProgram,
   WorkoutSession,
 } from "../../types";
 import { DEFAULT_PROFILE } from "../../types";
 import { getRepository } from "../../data/repository";
-import { persist } from "../../data/saveFailure";
+import { persist, persistTellingOnce } from "../../data/saveFailure";
+import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
 import { newId } from "../../data/id";
 import { measureSession, recordBenchmarkResult } from "./program";
-import { SESSION_LIMIT, adjustPlan, analyzeRecent, calibrateToBenchmark, shouldAnalyze } from "./analyze";
+import {
+  SESSION_LIMIT,
+  adjustPlan,
+  analyzeRecent,
+  calibrateToBenchmark,
+  shouldAnalyze,
+  type PlanAdjustment,
+} from "./analyze";
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
+import { refitPlan } from "./refit";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
 import { todayISO } from "../diary";
+import { fmtWeight } from "../units";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 
 /** Body stats the wizard collects, reconciled into the Profile on commit. */
@@ -53,7 +64,7 @@ export interface WizardBody {
 }
 
 /** Coarse age bands → a representative age for Mifflin-based recompute later. */
-const AGE_FOR_BAND: Record<AgeBand, number> = {
+export const AGE_FOR_BAND: Record<AgeBand, number> = {
   under_18: 16,
   "18_39": 28,
   "40_59": 50,
@@ -180,12 +191,17 @@ export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<
   return next;
 }
 
-/** The plan fields an edit may change. Deliberately excludes `program` and
- *  `id`, so patching can never drop group progress or benchmark history. */
+/** The plan fields an edit may change, never its `id`. `program` comes only
+ *  from `refitPlan`, which keeps group progress and what still fits. */
 export interface PlanPatch {
   mode?: Plan["mode"];
   /** Weekly exercise-days target; 0 clears it (see Plan.weeklyExerciseDays). */
   weeklyExerciseDays?: number;
+  /** Workout days a week a training plan is for (see Plan.daysPerWeek). */
+  daysPerWeek?: number;
+  /** The safety answers as they are now. The plan is checked against them. */
+  safety?: SafetyIntake;
+  program?: WorkoutProgram;
   goals?: PlanGoal[];
   targets?: PlanTargets;
   startDate?: string;
@@ -200,18 +216,14 @@ const PLAN_ARCHIVE_PATH = "plan-archive.json";
  * reset. Keeps the 20 most recent, newest first.
  *
  * Diary, weight, and workout-session history live in separate stores and are
- * never touched here. Best-effort: a failed write is swallowed rather than
- * blocking the new plan.
+ * never touched here. A failed save is reported and never blocks the new plan,
+ * and an archive that is there but cannot be read is not written over.
  */
 export async function archivePlan(plan: Plan): Promise<void> {
-  try {
-    const { readJson, writeJson } = await import("../../bridge/vfs");
-    const prev = await readJson<Plan[]>(PLAN_ARCHIVE_PATH, []);
-    const next = [{ ...plan }, ...prev].slice(0, 20);
-    await writeJson(PLAN_ARCHIVE_PATH, next);
-  } catch {
-    /* archiving is best-effort */
-  }
+  await persistTellingOnce("your past plan", async () => {
+    const prev = (await readJsonToEdit<Plan[]>(PLAN_ARCHIVE_PATH)) ?? [];
+    await writeJsonOrThrow(PLAN_ARCHIVE_PATH, [{ ...plan }, ...prev].slice(0, 20));
+  });
 }
 
 /**
@@ -255,6 +267,8 @@ const normGoal = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
  * (archive + regenerate workouts). Everything else (end date, calories/macros,
  * goal weight, activity, experience, days/week, equipment) is a tune of the
  * same plan → modify in place, keeping the plan id + program/group progress.
+ * Safety answers that start or end the no-workouts gate change the mode;
+ * injuries modify in place and `refitPlan` replaces what they rule out.
  *
  * Legacy plans created before `goalText` was persisted can't be diffed on text,
  * so for those only mode/start-date fork a new plan (a freshly typed goal won't
@@ -267,11 +281,15 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
   return "modify";
 }
 
+/** What an in-place edit from the wizard may change. */
+export type PlanEdit = Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "daysPerWeek" | "safety">;
+
 /**
  * Modify the active plan in place from an edit that didn't change its identity.
  * Keeps the plan id, the workout program (group progress, benchmark history,
- * every `completedAt`), and the plan goals — but re-merges body stats into the
- * profile and RECOMPUTES the daily calorie target from that updated profile.
+ * every `completedAt`), and the plan goals, except what the safety answers now
+ * rule out (`refitPlan`) — but re-merges body stats into the profile and
+ * RECOMPUTES the daily calorie target from that updated profile.
  *
  * The recompute is the fix for the old cog behaviour, where editing goal weight
  * only moved `profile.direction` and never touched the calorie target, so the
@@ -281,7 +299,7 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
 export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
-  patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number },
+  patch: PlanEdit,
   ctx: { currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
   const profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, body);
@@ -292,11 +310,10 @@ export async function modifyPlanInPlace(
     ? goalsToTargets(recommendGoals(profile))
     : plan.targets ?? { dailyCalories: null };
 
-  // Patch intentionally omits program / goals / mode → updatePlan's spread
-  // preserves them, so group progress and benchmark history survive untouched.
+  const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch },
+    { targets, ...patch, ...fitted },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };
@@ -440,44 +457,88 @@ const weeksBetweenIso = (start: string, end: string): number => {
   return Number.isFinite(ms) ? Math.min(52, Math.max(1, Math.round(ms / (7 * 86400000)))) : 1;
 };
 
+/** What became of a change the coach was told to make: the plan as saved, or
+ *  null when nothing changed, and what could not be done, in plain words. */
+export interface CoachChangeResult {
+  plan: Plan | null;
+  notDone: string[];
+}
+
+const PLAN_GONE = "That plan is no longer the one you are on.";
+
 /**
  * Apply a coach-proposed PLAN-LEVEL change (goal weight, daily calories, end
- * date) — the confirmation-gated counterpart to program tweaks. Persists the
- * profile (for goal weight, which also recomputes the calorie target) and the
- * plan/goals. Returns the updated trio, or null when nothing valid changed.
+ * date) to the plan and profile as they are stored now — the confirmation-gated
+ * counterpart to program tweaks. Persists the profile (for goal weight, which
+ * also recomputes the calorie target) and the plan/goals.
  */
 export async function applyCoachPlanChange(
-  plan: Plan | null,
-  profile: Profile | null,
+  seen: Plan | null,
+  seenProfile: Profile | null,
   goals: Goals,
   change: CoachPlanChange,
-): Promise<CommitResult | null> {
-  if (!plan) return null;
+): Promise<CoachChangeResult> {
+  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
   const repo = await getRepository();
+  const plan = await storedPlan(seen);
+  if (plan?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  const profile = (await repo.getProfile().catch(() => null)) ?? seenProfile;
   let nextProfile = profile;
   const patch: PlanPatch = {};
+  const notDone: string[] = [];
 
-  if (change.goalWeightKg != null && Number.isFinite(change.goalWeightKg) && profile) {
+  if (change.goalWeightKg != null && Number.isFinite(change.goalWeightKg)) {
     const gw = Math.round(clamp(change.goalWeightKg, 25, 400) * 10) / 10;
-    nextProfile = { ...profile, goalWeightKg: gw, direction: deriveDirection(profile.weightKg, gw) };
-    await persist("your profile", repo.saveProfile(nextProfile));
-    if (modeTracksFood(plan.mode)) patch.targets = goalsToTargets(recommendGoals(nextProfile));
+    if (!profile) {
+      notDone.push("There is no weight for you yet to set a goal against.");
+    } else if (profile.goalWeightKg === gw) {
+      notDone.push(`Your goal weight is already ${fmtWeight(gw, profile.units)}.`);
+    } else {
+      nextProfile = { ...profile, goalWeightKg: gw, direction: deriveDirection(profile.weightKg, gw) };
+      await persist("your profile", repo.saveProfile(nextProfile));
+      if (modeTracksFood(plan.mode)) patch.targets = goalsToTargets(recommendGoals(nextProfile));
+    }
   }
-  if (change.dailyCalories != null && Number.isFinite(change.dailyCalories) && modeTracksFood(plan.mode)) {
+  if (change.dailyCalories != null && Number.isFinite(change.dailyCalories)) {
     const cal = clamp(Math.round(change.dailyCalories), 800, 10000);
-    const weightKg = nextProfile?.weightKg ?? 70;
-    patch.targets = { dailyCalories: cal, ...macrosForCalories(cal, weightKg) };
+    if (!modeTracksFood(plan.mode)) {
+      notDone.push("Your plan has no calorie target.");
+    } else if (plan.targets?.dailyCalories === cal && !patch.targets) {
+      notDone.push(`Your daily calorie target is already ${cal}.`);
+    } else {
+      patch.targets = { dailyCalories: cal, ...macrosForCalories(cal, nextProfile?.weightKg ?? 70) };
+    }
   }
-  if (change.endDate && /^\d{4}-\d{2}-\d{2}$/.test(change.endDate) && change.endDate > plan.startDate) {
-    patch.endDate = change.endDate;
-    patch.durationWeeks = weeksBetweenIso(plan.startDate, change.endDate);
+  if (change.endDate && /^\d{4}-\d{2}-\d{2}$/.test(change.endDate)) {
+    if (change.endDate <= plan.startDate) {
+      notDone.push("The end date has to be after the day your plan starts.");
+    } else if (change.endDate === plan.endDate) {
+      notDone.push("Your plan already ends on that day.");
+    } else {
+      patch.endDate = change.endDate;
+      patch.durationWeeks = weeksBetweenIso(plan.startDate, change.endDate);
+    }
   }
 
-  const changedProfile = nextProfile !== profile;
-  if (Object.keys(patch).length === 0 && !changedProfile) return null;
+  if (Object.keys(patch).length === 0 && nextProfile === profile) return { plan: null, notDone };
+  const { plan: next } = await updatePlan(plan, patch, { currentGoals: goals });
+  return { plan: next, notDone };
+}
 
-  const { plan: next, goals: ng } = await updatePlan(plan, patch, { currentGoals: goals });
-  return { plan: next, profile: nextProfile, goals: ng };
+/**
+ * Apply a program change the coach worked out from `seen` to the plan as it is
+ * stored now, under the same checks as the adaptation engine (`adjustPlan`).
+ * Workouts or targets changed since then are left alone.
+ */
+export async function applyCoachAdjustment(seen: Plan | null, adj: PlanAdjustment): Promise<CoachChangeResult> {
+  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
+  const current = await storedPlan(seen);
+  if (current?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  if (seen.program && current.program && !sameWork(seen.program, current.program)) {
+    return { plan: null, notDone: ["Your workouts changed while this was being worked out, so they were left as they are."] };
+  }
+  const { program, notDone } = adjustPlan(current, adj);
+  return { plan: program ? await saveProgram(current, program) : null, notDone };
 }
 
 /** One manually-entered benchmark result: the Benchmark id + the value in the

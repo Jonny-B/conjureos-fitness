@@ -173,9 +173,9 @@ export function SettingsSheet({
           <div className="section-label">Privacy</div>
           <div className="privacy-block">
             <p className="muted small">
-              Your data stays on your device and in your ConjureOS account. Building a plan,
-              talking to the coach and moving to your next group of workouts send what they need
-              to an AI, as the policy below describes.
+              Your data is kept on your device and in your ConjureOS account. Your plan, the
+              coach, check-ins, and tuning your plan after some workouts send what they need to an
+              AI. The policy below lists each one, what it sends and when.
             </p>
             {/* The journal's AI agreement (Find patterns, the food coach) only
                 exists while nutrition is on; with it off this block would
@@ -268,27 +268,21 @@ export function SettingsSheet({
           <div className="section-label">Reset health data</div>
           <div className="reset-list">
             <p className="muted small reset-warning">
-              Clearing is permanent. Your profile and units are kept.
+              Clearing is permanent, here and on your other devices. Your profile and units are kept.
             </p>
             {visibleHistoryItems().map((item) => (
               <ResetRow
                 key={item.kind}
                 label={item.label}
                 desc={item.desc}
-                onClear={async () => {
-                  await clearHistory(item.kind);
-                  onDataCleared?.();
-                }}
+                onClear={() => clearHistory(item.kind).finally(onDataCleared)}
               />
             ))}
             <ResetRow
               label="Clear all history"
               desc="Everything above, in one go"
               danger
-              onClear={async () => {
-                await clearAllHistories();
-                onDataCleared?.();
-              }}
+              onClear={() => clearAllHistories().finally(onDataCleared)}
             />
           </div>
         </div>
@@ -330,7 +324,7 @@ function ResetRow({
   danger?: boolean;
   onClear: () => Promise<void>;
 }) {
-  const [state, setState] = useState<"idle" | "armed" | "busy" | "done">("idle");
+  const [state, setState] = useState<"idle" | "armed" | "busy" | "done" | "failed">("idle");
 
   // Both transient states fall back to idle on their own: "armed" disarms if the
   // user walks away without confirming, "done" clears the confirmation tick.
@@ -343,7 +337,7 @@ function ResetRow({
   }, [state]);
 
   const click = async () => {
-    if (state === "idle") {
+    if (state === "idle" || state === "failed") {
       setState("armed");
       return;
     }
@@ -353,7 +347,7 @@ function ResetRow({
       await onClear();
       setState("done"); // the effect above returns it to idle
     } catch {
-      setState("idle");
+      setState("failed");
     }
   };
 
@@ -362,13 +356,18 @@ function ResetRow({
       <div className="reset-row-text">
         <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
         <div className="muted small">{desc}</div>
+        {state === "failed" && (
+          <div className="small reset-failed" role="alert">
+            {danger ? "Some of this could not be cleared." : "This could not be cleared."} Try again.
+          </div>
+        )}
       </div>
       <button
         className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
         disabled={state === "busy"}
         onClick={() => void click()}
       >
-        {state === "idle" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
+        {state === "idle" || state === "failed" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
       </button>
     </div>
   );

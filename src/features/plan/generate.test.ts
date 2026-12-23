@@ -151,6 +151,14 @@ describe("createPlan (two-phase generation)", () => {
     expect(res.failureReason).toMatch(/didn't include any goals/i);
   });
 
+  // Bug hunt D8 F17: this app has no food log.
+  it("keeps food out of the goals", async () => {
+    complete.mockResolvedValueOnce(GOOD_CORE).mockResolvedValueOnce(GOOD_PROGRAM);
+    const res = await createPlan(input, liability);
+    expect(res.plan.goals.map((g) => g.label)).toEqual(["Three short strength sessions"]);
+    expect(complete.mock.calls[0]![0].system).toContain("does not track food");
+  });
+
   it("writes imperial numbers + a units directive into the prompt when the user reads imperial", async () => {
     complete.mockResolvedValueOnce(GOOD_CORE).mockResolvedValueOnce(GOOD_PROGRAM);
     await createPlan({ ...input, units: "imperial", goalWeightKg: 72 }, liability);

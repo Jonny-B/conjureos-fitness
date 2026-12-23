@@ -6,7 +6,8 @@ import { buildDayView } from "../features/diary";
 import { buildCoachContext } from "../features/coach/context";
 import { evaluateCheckin } from "../features/coach/coach";
 import { dayQuestions } from "../features/coach/questions";
-import type { CoachAnswer, CoachContext, CoachQuestion } from "../features/coach/model";
+import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../features/coach/model";
+import { CheckinReply } from "./CheckinReply";
 import { CoachCheckinForm } from "./CoachCheckinForm";
 import { CloseIcon } from "./icons";
 
@@ -15,7 +16,7 @@ import { CloseIcon } from "./icons";
  * banner appears in the evening above the Today tracker until the day is
  * checked in (or dismissed for the session); tapping it opens a sheet with 3–4
  * coach-picked questions from the day's data. Submitting saves the check-in on
- * the day's log, feeds coach memory, and may apply a small plan tweak.
+ * the day's log, feeds coach memory, and may offer a small plan tweak.
  */
 
 /** Evening = 5pm onward; before that the banner stays out of the way. */
@@ -40,7 +41,7 @@ export function DayCheckinBanner({ onOpen, onDismiss }: { onOpen: () => void; on
 /**
  * The end-of-day check-in sheet: 3-4 questions the coach picks from the day's
  * own data. Submitting writes the check-in to the day log, feeds coach memory,
- * and may apply a small plan tweak — which is why it takes `onPlanChange`.
+ * and may offer a small plan tweak — which is why it takes `onPlanChange`.
  */
 export function DayCheckinSheet({
   date,
@@ -58,8 +59,7 @@ export function DayCheckinSheet({
   const [questions, setQuestions] = useState<CoachQuestion[] | null>(null);
   const [ctx, setCtx] = useState<CoachContext | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reply, setReply] = useState<string | null>(null);
-  const [planNote, setPlanNote] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<CoachOutcome | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -95,12 +95,7 @@ export function DayCheckinSheet({
           checkin: { at: new Date().toISOString(), answers: answers.map((a) => ({ question: a.question, answer: a.value })) },
         }),
       );
-      const outcome = await evaluateCheckin("day", answers, ctx);
-      if (outcome.planUpdate) {
-        onPlanChange(outcome.planUpdate.plan);
-        setPlanNote(outcome.planUpdate.summary);
-      }
-      setReply(outcome.reply);
+      setOutcome(await evaluateCheckin("day", answers, ctx));
       onComplete();
     } catch {
       onClose();
@@ -120,17 +115,8 @@ export function DayCheckinSheet({
         </header>
 
         <div className="sheet-body">
-          {reply != null ? (
-            <>
-              <div className="coach-reply-card">
-                <div className="coach-reply-tag">Your coach</div>
-                <p>{reply}</p>
-                {planNote && <div className="coach-plan-note">✓ Plan updated: {planNote}</div>}
-              </div>
-              <button className="btn primary block" onClick={onClose}>
-                Done
-              </button>
-            </>
+          {outcome ? (
+            <CheckinReply outcome={outcome} onPlanChange={onPlanChange} onDone={onClose} />
           ) : questions == null ? (
             <div className="center-fill">
               <div className="spinner" />

@@ -629,6 +629,9 @@ export interface Plan {
    * Additive; absent on every plan before this shipped.
    */
   weeklyExerciseDays?: number;
+  /** Workout days a week a training plan was built for, as answered in the
+   *  wizard. Additive; absent on plans without workouts and on older ones. */
+  daysPerWeek?: number;
   /** Structured, adaptive workout program (W4). Additive — absent on food-only
    *  and all pre-W4 plans. */
   program?: WorkoutProgram;

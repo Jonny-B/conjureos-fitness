@@ -9,6 +9,7 @@
  */
 
 import { useState } from "react";
+import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
 import {
   CONSENT_APP_NAME,
@@ -80,6 +81,8 @@ export function HealthConsentGate({
             </p>
           ))}
 
+          <AiSendsList />
+
           <button type="button" className="btn small ghost" onClick={() => setPolicyOpen(true)}>
             Read the Consumer Health Data Privacy policy
           </button>
@@ -98,7 +101,7 @@ export function HealthConsentGate({
 
           {declined && (
             <p className="muted small" role="status">
-              Nothing has been saved. {CONSENT_APP_NAME} cannot keep a record for you without your
+              Nothing you do here is saved. {CONSENT_APP_NAME} cannot keep a record for you without your
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}

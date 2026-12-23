@@ -5,15 +5,20 @@ import { buildCoachContext } from "../features/coach/context";
 import { coachChat } from "../features/coach/coach";
 import { isAiNotAgreed } from "../features/aiGate";
 import { healthConsentGeneration, stillCollecting } from "../features/healthConsent";
-import type { CoachChatItem, CoachContext, CoachProposal } from "../features/coach/model";
+import type { CoachChatItem, CoachProposal } from "../features/coach/model";
 import {
   MAX_PROPOSAL_ROUNDS,
+  coachTurnInFlight,
+  editCoachHistory,
   hasPendingProposal,
   loadCoachHistory,
   markAnswered,
-  recordCoachTurn,
+  runCoachTurn,
   toChatMessages,
 } from "../features/coach/thread";
+import { detectStopSymptom } from "../features/safety/symptomKeywords";
+import { NUTRITION_ENABLED } from "../features/flags";
+import { StopNotice } from "../components/StopNotice";
 
 /**
  * Chat with your trainer — the app-wide coach surface. The coach sees the
@@ -21,7 +26,10 @@ import {
  * wants to change the plan it ASKS first: a proposal renders as choice chips +
  * a free-text box (accept / modify / decline), exactly like the app's own
  * prompts; the answer goes back and the coach applies the change (or asks one
- * follow-up). History persists to the VFS so the relationship feels continuous.
+ * follow-up). History persists to the VFS so the relationship feels continuous:
+ * a question is saved when it is sent, and its answer when it lands, whether or
+ * not this screen is still open. An AI error is shown beside the conversation,
+ * never in it.
  */
 export function CoachScreen({
   onPlanChange,
@@ -38,7 +46,10 @@ export function CoachScreen({
   // Live answer state for the one active (last, unanswered) proposal card.
   const [picks, setPicks] = useState<string[]>([]);
   const [otherText, setOtherText] = useState("");
-  const ctxRef = useRef<CoachContext | null>(null);
+  /** Why the last question has no answer, when that is known. */
+  const [failed, setFailed] = useState<string | null>(null);
+  /** Red-flag words were typed: what sending them would do, once the notice is read. */
+  const [stopped, setStopped] = useState<{ send: () => void } | null>(null);
   const busyRef = useRef(false);
   const sentInitialRef = useRef(false);
   // Consecutive proposals shown this episode; caps the coach's follow-ups.
@@ -48,16 +59,31 @@ export function CoachScreen({
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [history, ctx] = await Promise.all([loadCoachHistory(), buildCoachContext()]);
+      const running = coachTurnInFlight();
+      busyRef.current = running != null;
+      setBusy(running != null);
+      const history = await loadCoachHistory();
       if (!alive) return;
-      ctxRef.current = ctx;
-      const base = Array.isArray(history) ? history : [];
-      setMessages(base);
+      setMessages(history);
       const q = initialPrompt?.trim();
-      if (q && !sentInitialRef.current) {
-        sentInitialRef.current = true;
-        void runTurn(q, base, false);
+      const first = q && !sentInitialRef.current ? q : null;
+      if (first) sentInitialRef.current = true;
+      if (!running) {
+        if (first) {
+          setDraft(first);
+          say(first, history, false, () => setDraft(""));
+        }
+        return;
       }
+      // A question asked before this screen was left is still being answered.
+      if (first) setDraft(first);
+      const why = await running;
+      const answered = await loadCoachHistory();
+      if (!alive) return;
+      busyRef.current = false;
+      setBusy(false);
+      setFailed(why);
+      setMessages(answered);
     })();
     return () => {
       alive = false;
@@ -73,73 +99,95 @@ export function CoachScreen({
    * Run one turn: append the user's text, ask the coach, append its reply
    * (which may itself be a proposal), applying a plan update if one came back.
    * `answering` = this text answers a pending proposal (only then may a change
-   * apply). Shared by the input row, the proposal card, and the mount auto-send.
+   * apply). `text` null asks the last question in `base` again.
+   * Resolves to why there is no answer, or null.
    */
-  const runTurn = async (text: string, base: CoachChatItem[], answering: boolean) => {
-    const t = text.trim();
-    if (!t || busyRef.current) return;
-    const grounded = answering ? markAnswered(base) : base;
-    const withUser: CoachChatItem[] = [...grounded, { role: "user", content: t }];
+  const runTurn = async (text: string | null, base: CoachChatItem[], answering: boolean): Promise<string | null> => {
+    const grounded = answering && text != null ? markAnswered(base) : base;
+    const question: CoachChatItem | null = text != null ? { role: "user", content: text } : null;
+    const withUser = question ? [...grounded, question] : base;
     setMessages(withUser);
     setPicks([]);
     setOtherText("");
-    busyRef.current = true;
-    setBusy(true);
+    setFailed(null);
     // A fresh (non-answering) message starts a new change episode.
     if (!answering) roundRef.current = 0;
     // The agreement to keep health data this turn is asked under. An answer
     // that lands after it is withdrawn keeps nothing: no turn recorded, no
     // plan handed back (conjureos-fitness#96, ConjureOS #1163).
     const collecting = healthConsentGeneration();
+    const unkeep = async () => {
+      const asked = question ?? base[base.length - 1];
+      setMessages(question ? grounded : base.slice(0, -1));
+      await editCoachHistory((items) => {
+        const last = items[items.length - 1];
+        return last?.role === "user" && last.content === asked?.content ? items.slice(0, -1) : items;
+      });
+      return null;
+    };
     try {
-      const ctx = ctxRef.current ?? (await buildCoachContext());
-      const outcome = await coachChat(toChatMessages(withUser), ctx, {
+      if (question && stillCollecting(collecting))
+        await editCoachHistory((items) => [...(answering ? markAnswered(items) : items), question]);
+      const outcome = await coachChat(toChatMessages(withUser), await buildCoachContext(), {
         answering,
         canPropose: roundRef.current < MAX_PROPOSAL_ROUNDS,
       });
-      if (!stillCollecting(collecting)) {
-        setMessages(grounded);
-        return;
-      }
-      if (outcome.planUpdate) {
-        onPlanChange(outcome.planUpdate.plan);
-        ctxRef.current = await buildCoachContext();
-      }
+      if (!stillCollecting(collecting)) return await unkeep();
+      if (outcome.planUpdate) onPlanChange(outcome.planUpdate.plan);
       const assistant: CoachChatItem = {
         role: "assistant",
         content: outcome.reply,
         ...(outcome.proposal ? { proposal: outcome.proposal } : {}),
       };
       roundRef.current = outcome.proposal ? roundRef.current + 1 : 0;
-      const next = [...withUser, assistant];
-      setMessages(next);
-      if (!stillCollecting(collecting)) return;
-      await recordCoachTurn(next);
+      setMessages([...withUser, assistant]);
+      // A chat cleared in Settings meanwhile stays cleared.
+      await editCoachHistory((items) => (items.length ? [...items, assistant] : items));
+      return null;
     } catch (err) {
       // Nothing sent, or the answer thrown away: nothing of it is shown or kept.
-      if (isAiNotAgreed(err)) {
-        setMessages(grounded);
-        return;
-      }
-      setMessages([
-        ...withUser,
-        { role: "assistant", content: aiErrorMessage(err, "Sorry — I couldn’t reach the AI service just now. Try again in a moment.") },
-      ]);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
+      if (isAiNotAgreed(err)) return await unkeep();
+      return aiErrorMessage(err, "We couldn’t reach the AI service just now. Try again in a moment.");
     }
+  };
+
+  /** One turn at a time, and it goes on when this screen is left. */
+  const ask = async (text: string | null, base: CoachChatItem[], answering: boolean) => {
+    if (busyRef.current || text?.trim() === "") return;
+    busyRef.current = true;
+    setBusy(true);
+    const why = await runCoachTurn(runTurn(text?.trim() ?? null, base, answering));
+    setFailed(why);
+    busyRef.current = false;
+    setBusy(false);
+  };
+
+  /** The person's own words, on their way to the coach: red-flag symptoms stop here first. */
+  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, typed = text) => {
+    const send = () => {
+      setStopped(null);
+      onSend();
+      void ask(text, base, answering);
+    };
+    if (detectStopSymptom(typed)) setStopped({ send });
+    else send();
   };
 
   // Main input: a pending proposal makes a typed message the free-text answer.
   const send = () => {
     const text = draft.trim();
     if (!text || busy || messages == null) return;
-    setDraft("");
-    void runTurn(text, messages, hasPendingProposal(messages));
+    say(text, messages, hasPendingProposal(messages), () => setDraft(""));
+  };
+
+  /** Ask the last question again, still as an answer when it answered a proposal. */
+  const askAgain = () => {
+    if (messages == null || busy) return;
+    void ask(null, messages, Boolean(messages[messages.length - 2]?.proposal));
   };
 
   const togglePick = (label: string, type: CoachProposal["type"]) => {
+    setStopped(null);
     setPicks((prev) =>
       type === "single"
         ? [label]
@@ -154,12 +202,13 @@ export function CoachScreen({
     const parts = [...picks];
     if (otherText.trim()) parts.push(otherText.trim());
     if (parts.length === 0) return;
-    void runTurn(parts.join("; "), messages, true);
+    say(parts.join("; "), messages, true, undefined, otherText);
   };
 
   const declineProposal = () => {
     if (messages == null || busy) return;
-    void runTurn("Leave my plan as it is for now.", messages, true);
+    setStopped(null);
+    void ask("Leave my plan as it is for now.", messages, true);
   };
 
   if (messages == null) {
@@ -177,8 +226,9 @@ export function CoachScreen({
           <div className="coach-empty">
             <h2>Your coach</h2>
             <p className="muted">
-              Ask anything — form checks, swaps, motivation, what to eat before a workout. Your coach can
-              see your plan, food, weight, and workout history, and will ask before changing your program.
+              Ask about form, swaps{NUTRITION_ENABLED ? ", what to eat before a workout" : ""} or motivation. Your
+              coach can see your plan, {NUTRITION_ENABLED ? "food, " : ""}weight and workout history, and will ask
+              before changing your program.
             </p>
             <div className="coach-suggestions">
               {["How am I doing this week?", "This plan feels too hard", "What should I focus on tomorrow?"].map(
@@ -203,7 +253,10 @@ export function CoachScreen({
                     picks={picks}
                     otherText={otherText}
                     onToggle={(label) => togglePick(label, m.proposal!.type)}
-                    onOther={setOtherText}
+                    onOther={(text) => {
+                      setStopped(null);
+                      setOtherText(text);
+                    }}
                     onSubmit={answerProposal}
                     onDecline={declineProposal}
                   />
@@ -214,24 +267,36 @@ export function CoachScreen({
           );
         })}
         {busy && <div className="coach-msg assistant typing">…</div>}
+        {!busy && messages[messages.length - 1]?.role === "user" && (
+          <div className="notice coach-unanswered" role="status">
+            <span>{failed ?? "Your coach hasn’t answered this yet."}</span>
+            <button type="button" className="link-btn" onClick={askAgain}>
+              Try again
+            </button>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
+      {stopped && <StopNotice onContinue={stopped.send} onBack={() => setStopped(null)} />}
       <div className="coach-input-row">
         <textarea
           className="text-input coach-input"
           rows={1}
           value={draft}
           placeholder="Message your coach"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setStopped(null);
+            setDraft(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              void send();
+              send();
             }
           }}
         />
-        <button className="btn primary" onClick={() => void send()} disabled={busy || !draft.trim()}>
+        <button className="btn primary" onClick={send} disabled={busy || !draft.trim()}>
           Send
         </button>
       </div>

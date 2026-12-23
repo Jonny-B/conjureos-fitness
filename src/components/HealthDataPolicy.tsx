@@ -12,19 +12,21 @@
  * comes back on, this page must describe those flows again (Conjure Health's
  * version renders them from DISCLOSURE_SENDS).
  *
- * The rule for editing it: describe what the code actually does. Every AI call
- * site that sends personal data (plan/generate, coach/coach + context,
- * plan/groups, calories, explainers) is listed under "When it leaves"; add one
- * here when you add one there. What ConjureOS Chat can read is the read
+ * The rule for editing it: describe what the code actually does. Every AI
+ * request is listed under "When it leaves", from the list the agreement screen
+ * shows too (features/healthConsentCopy.ts); add one there when you add one to
+ * the code. What ConjureOS Chat can read is the read
  * actions in bridge/fitnessActions.ts, said the same way as the Chat sheet
  * (features/chatConsentCopy.ts).
  *
  * Plain-language policy written against how the app behaves. Final copy as of
- * 2026-10-01 (POLICY_UPDATED); keep it true when a data flow changes.
+ * POLICY_UPDATED; keep it true when a data flow changes.
  */
 
+import { AiSendsList } from "./AiSendsList";
+
 /** Last material revision. Shown so a reader can tell what they agreed to. */
-export const POLICY_UPDATED = "2026-11-06";
+export const POLICY_UPDATED = "2026-12-23";
 
 export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
   return (
@@ -40,8 +42,9 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
           <h3>What this covers</h3>
           <p>
             Conjure Fitness records things about your body and your training: your plan and its
-            goals, the workouts you do and how they went, your benchmark results, your weight
-            if you log it, and anything you tell the coach, including injuries or limits. Some
+            goals, your answers to its safety questions (age, pregnancy, a heart condition,
+            injuries), the workouts you do and how they went, your benchmark results, your
+            weight if you log it, and anything you tell the coach or answer in a check-in. Some
             privacy laws call this <strong>consumer health data</strong>. This page explains
             what happens to it.
           </p>
@@ -63,35 +66,10 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
 
           <h3>When it leaves</h3>
           <p>
-            Some features need an AI to work. Each one sends only what that request needs, and
-            only when you use it. Nothing is sent on a schedule, in the background, or while
-            the app is closed.
+            Some features need an AI to work. Each one sends only what is listed here. Some of
+            them send by themselves while you use the app; nothing is sent while it is closed.
           </p>
-          <ul className="consent-list">
-            <li>
-              <strong>Building or changing your plan</strong> sends your goal in your own words,
-              the plan length, your training experience, days per week, equipment, whether you
-              are 60 or older, and, if you told us about an injury, a list of movements to avoid.
-            </li>
-            <li>
-              <strong>Talking to the coach</strong> sends your message and the recent
-              conversation, together with your plan, your profile, your recent weigh-ins, your
-              last 8 workouts, your past plans, and what the coach has remembered from earlier
-              conversations, such as an injury or your schedule.
-            </li>
-            <li>
-              <strong>Finishing a group of workouts</strong> sends that group and your results,
-              so the next group can progress from them.
-            </li>
-            <li>
-              <strong>Estimating calories burned</strong> uses a formula. Only when the formula
-              is missing something does it ask the AI, sending the workout, its length and
-              distance, and your sex, age and weight.
-            </li>
-            <li>
-              <strong>Explaining an exercise</strong> sends only the exercise's name.
-            </li>
-          </ul>
+          <AiSendsList />
           <p>None of these send your name, email, or account details.</p>
 
           <h3>Other apps</h3>

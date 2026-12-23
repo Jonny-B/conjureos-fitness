@@ -3,11 +3,12 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocationSample } from "./bridge/location";
+import { mergeStores } from "./data/mergeStores";
 import { __resetRepository, getRepository } from "./data/repository";
 import { simulate } from "./features/cardio/simulate";
 import { recordHealthConsent } from "./features/healthConsent";
 import { readUnfinished } from "./features/unfinished";
-import { button, freshDevice, mount, settle, tap, text, unmount } from "./testing/screen";
+import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount } from "./testing/screen";
 
 let fix: ((s: LocationSample) => void) | null = null;
 vi.mock("./bridge/location", async (orig) => ({
@@ -21,8 +22,9 @@ vi.mock("./bridge/location", async (orig) => ({
 
 import { App } from "./App";
 
+let files: Map<string, string>;
 beforeEach(async () => {
-  freshDevice();
+  files = freshDevice();
   await recordHealthConsent();
   vi.stubGlobal("__APP_VERSION__", "test");
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date(2026, 11, 23, 10, 0) });
@@ -157,6 +159,27 @@ describe("a workout in progress", () => {
     await reopen(10);
     expect(text()).not.toContain("Finished, not saved");
     expect(readUnfinished()).toBeNull();
+  });
+
+  it("is not disturbed by what another device saves meanwhile", async () => {
+    const empty = { v: 3, profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [] };
+    files.set("store.json", JSON.stringify(empty));
+    __resetRepository();
+    await oneSetIn();
+    await tap("Skip");
+    await typeIn(field("Weight"), "17,5", true);
+    const here = JSON.parse(files.get("store.json")!);
+    const at = new Date().toISOString();
+    const hills = { id: "h", date: "2026-12-23", workoutName: "Hill repeats", planned: [], actual: [], reprompts: [], completedAt: at };
+    files.set("store.json", JSON.stringify(mergeStores(here, { ...here, sync: undefined, updatedAt: at, workoutSessions: [hills] })));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect((await saved()).map((s) => s.workoutName)).toContain("Hill repeats");
+    expect(field("Weight").value).toBe("17,5");
+    await tap("Done set");
+    await tap("Home");
+    expect(text()).toContain("2 sets done");
+    expect(text()).toContain("Hill repeats");
   });
 
   it("goes with the workout history", async () => {

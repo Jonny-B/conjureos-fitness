@@ -1,19 +1,23 @@
 /**
  * Coach context assembly — one compact snapshot of everything the coach may
- * reason about: the active plan, recent food days vs goal, weight trend,
+ * reason about: what the person told the app about their safety, the active
+ * plan, recent food days vs goal (when food is tracked), weight trend,
  * recent workout sessions, check-in history, archived (past) plans, and the
  * coach's own memory. Built once per surface and shared by every coach call
  * in that surface so the prompts stay consistent.
  */
 
-import type { DailyCheckoff, DiaryEntry, Goals, Plan, WeightEntry, WorkoutSession } from "../../types";
+import type { DailyCheckoff, DiaryEntry, Goals, Plan, Profile, WeightEntry, WorkoutSession } from "../../types";
 import { DEFAULT_GOALS } from "../../types";
 import { getRepository } from "../../data/repository";
 import { readJson } from "../../bridge/vfs";
 import { buildDayView, shiftDate, todayISO } from "../diary";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { summarize } from "../workoutHistory";
+import { describeBenchmark } from "../plan/analyze";
 import { targetsToGoals } from "../plan/planService";
+import { NUTRITION_ENABLED } from "../flags";
+import { INJURY_REGIONS, movementsExcludedFor } from "../safety/injuryExclusions";
 import { loadMemory } from "./memory";
 import type { CoachContext } from "./model";
 
@@ -47,16 +51,40 @@ export async function buildCoachContext(): Promise<CoachContext> {
   const days: string[] = [];
   for (let i = FOOD_DAYS - 1; i >= 0; i--) days.push(shiftDate(today, -i));
   const [diaryDays, dayLogs] = await Promise.all([
-    Promise.all(days.map((d) => repo.listDiary(d).catch(() => []))),
+    NUTRITION_ENABLED ? Promise.all(days.map((d) => repo.listDiary(d).catch(() => []))) : [],
     Promise.all(days.map((d) => repo.getDayLog(d).catch(() => null))),
   ]);
 
-  const rendered = render({ plan, goals, weights, sessions, archived, days, diaryDays, dayLogs, today });
+  const rendered = render({ plan, profile, goals, weights, sessions, archived, days, diaryDays, dayLogs, today });
   return { plan, profile, goals, memory, rendered };
+}
+
+/**
+ * What the person told the app about their safety, for the coach: the injuries
+ * with the movements to avoid, and, for someone the app itself gives no
+ * workouts to (safety/intakeGate.ts), that the coach must not either.
+ */
+function renderSafety(plan: Plan | null, profile: Profile | null): string[] {
+  const s = plan?.safety;
+  const why: string[] = [];
+  if (s?.ageBand === "under_18" || (profile && profile.age < 18)) why.push("they are under 18");
+  if (s?.pregnant) why.push("they are pregnant or recently postpartum");
+  if (s?.cardiacFlag) why.push("they have a heart condition, or a doctor told them to be careful with exercise");
+  const lines: string[] = [];
+  if (why.length)
+    lines.push(
+      `  Do NOT prescribe exercise of any kind to this person, even if they ask: ${why.join("; ")}. The app gives them no workouts for the same reason. Say why, kindly, and point them to their doctor.`,
+    );
+  for (const id of s?.injuries ?? []) {
+    const label = INJURY_REGIONS.find((r) => r.id === id)?.label ?? id;
+    lines.push(`  Injury: ${label}. Never suggest: ${movementsExcludedFor([id]).join(", ") || "anything that loads it"}.`);
+  }
+  return lines.length ? ["SAFETY, as they told the app:", ...lines] : [];
 }
 
 function render(x: {
   plan: Plan | null;
+  profile: Profile | null;
   goals: Goals;
   weights: WeightEntry[];
   sessions: WorkoutSession[];
@@ -68,13 +96,14 @@ function render(x: {
 }): string {
   const lines: string[] = [];
   lines.push(`Today: ${x.today}.`);
+  lines.push(...renderSafety(x.plan, x.profile));
 
   if (x.plan) {
     const p = x.plan;
     lines.push(
       `Active plan: ${p.mode}, ${p.startDate} → ${p.endDate}. Goals: ${p.goals.map((g) => g.label).join("; ")}.`,
     );
-    if (p.targets?.dailyCalories != null) lines.push(`Daily calorie target: ${p.targets.dailyCalories}.`);
+    if (NUTRITION_ENABLED && p.targets?.dailyCalories != null) lines.push(`Daily calorie target: ${p.targets.dailyCalories}.`);
     const prog = p.program;
     if (prog) {
       lines.push(`Program workouts: ${prog.workouts.map((w) => w.workout.name).join(", ")}.`);
@@ -83,13 +112,7 @@ function render(x: {
         for (const ex of pw.workout.exercises) keys.add(normalizeExerciseKey(ex.name));
       if (keys.size)
         lines.push(`Program exercise keys (for plan adjustments, use these exactly): ${[...keys].join(", ")}.`);
-      const b = prog.benchmarks[0];
-      if (b) {
-        const latest = b.history.at(-1)?.value;
-        lines.push(
-          `Benchmark ${b.name}: baseline ${b.baseline ?? "unset"}, now ${latest ?? "—"}, target ${b.target} ${b.unit}${b.lowerIsBetter ? " (lower is better)" : ""}.`,
-        );
-      }
+      for (const b of prog.benchmarks) lines.push(`Benchmark ${describeBenchmark(b)}`);
     }
   } else {
     lines.push("No active plan (logging only right now).");
@@ -103,7 +126,7 @@ function render(x: {
     const total = buildDayView(d, entries).total;
     foodLines.push(`  ${d}: ${total.calories} kcal (goal ${x.goals.calories}), ${total.protein}g protein`);
   });
-  lines.push(foodLines.length ? `Food, last ${FOOD_DAYS} days:\n${foodLines.join("\n")}` : "No food logged this week.");
+  if (NUTRITION_ENABLED) lines.push(foodLines.length ? `Food, last ${FOOD_DAYS} days:\n${foodLines.join("\n")}` : "No food logged this week.");
 
   if (x.weights.length) {
     const recent = x.weights.slice(0, 5);

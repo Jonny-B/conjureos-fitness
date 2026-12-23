@@ -31,8 +31,9 @@ import { createPlan, regenerateProgram, type CreatePlanResult, type PlanStage } 
 import { getRepository } from "../data/repository";
 import type { PlanInput } from "../features/plan/model";
 import { modeHasWorkouts, modeTracksFood } from "../features/plan/model";
-import type { WizardBody } from "../features/plan/planService";
-import { decidePlanEdit } from "../features/plan/planService";
+import type { PlanEdit, WizardBody } from "../features/plan/planService";
+import { AGE_FOR_BAND, decidePlanEdit } from "../features/plan/planService";
+import { refitPlan } from "../features/plan/refit";
 import type { ExerciseSet, ProgramWorkout } from "../types";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "../features/flags";
 
@@ -61,10 +62,7 @@ interface Props {
    */
   editPlan?: Plan | null;
   /** Commit an in-place modification (edit mode, non-forking change). */
-  onModify?: (
-    body: WizardBody,
-    patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number },
-  ) => void;
+  onModify?: (body: WizardBody, patch: PlanEdit) => void;
 }
 
 const MODE_CARDS: { mode: PlanMode; title: string; blurb: string; recommended?: boolean }[] = [
@@ -136,20 +134,20 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     if (!COACH_AND_WORKOUTS_ENABLED) {
       return existing === "logging_only" ? existing : "eat_better";
     }
-    // Food tracking off: every plan is a training plan (see features/flags).
-    if (!NUTRITION_ENABLED) {
-      return existing === "logging_only" ? existing : "get_fit";
-    }
+    // Food tracking off: every plan is a training plan (see features/flags),
+    // unless the safety answers say no workouts. They decide again on an edit.
+    if (!NUTRITION_ENABLED) return "get_fit";
     return existing ?? "both";
   });
   // Step 2 (safety intake) — age is a number now; the band is derived.
   // Prefill every body-stat field from the existing profile so nothing entered
   // in the cog is lost or re-typed; fall back to the same defaults as before
   // when there's no profile yet.
-  const [age, setAge] = useState<number | undefined>(profile?.age ?? 30);
-  const [pregnant, setPregnant] = useState(false);
-  const [cardiacFlag, setCardiacFlag] = useState(false);
-  const [injuries, setInjuries] = useState<Set<string>>(new Set());
+  const given = editPlan?.safety;
+  const [age, setAge] = useState<number | undefined>(profile?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
+  const [pregnant, setPregnant] = useState(given?.pregnant ?? false);
+  const [cardiacFlag, setCardiacFlag] = useState(given?.cardiacFlag ?? false);
+  const [injuries, setInjuries] = useState<Set<string>>(new Set(given?.injuries));
   // Step 3 (inputs)
   const [goalText, setGoalText] = useState(editPlan?.goalText ?? "");
   const [startDate, setStartDate] = useState(editPlan?.startDate ?? todayISO());
@@ -158,7 +156,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // with — otherwise a trivial edit would silently downgrade a 6-day trainer's
   // activity (and calorie target) back to the 3-day default.
   const [daysPerWeek, setDaysPerWeek] = useState(
-    editMode && profile ? daysPerWeekForActivity(profile.activityLevel) : 3,
+    editPlan?.daysPerWeek ?? (editMode && profile ? daysPerWeekForActivity(profile.activityLevel) : 3),
   );
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(profile?.experienceLevel ?? "beginner");
   const [equipment, setEquipment] = useState("");
@@ -306,6 +304,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     ? decidePlanEdit(editPlan, { mode: effectiveMode, goalText, startDate })
     : "new";
   const isModify = editMode && editDecision === "modify";
+  // What the safety answers replace in a plan that is kept.
+  const safetyChanges = isModify && editPlan ? refitPlan(editPlan, intake).changes : [];
 
   const goReview = () => {
     setStep("review");
@@ -337,8 +337,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     const plan: Plan = {
       ...preview.plan,
       liability: { acknowledged: true, acceptedAt: new Date().toISOString(), appVersion: APP_VERSION },
-      // 0 means "not tracking" — store it as absent rather than a zero target.
-      ...(weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
+      // Asked only when the plan has no workouts. 0 means "not tracking" —
+      // store it as absent rather than a zero target.
+      ...(!hasWorkouts && weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
     onComplete(plan, buildBody());
   };
@@ -348,7 +349,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     onModify?.(buildBody(), {
       endDate,
       durationWeeks: weeksBetween(startDate, endDate),
-      weeklyExerciseDays,
+      ...(hasWorkouts ? { daysPerWeek } : { weeklyExerciseDays }),
+      safety: intake,
     });
   };
 
@@ -421,7 +423,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         <div className="mode-body wizard-step">
           <WizardHead n={2} title="About you" />
           <p className="muted small">
-            Everything about your body in one place. Nothing leaves your device.
+            Everything about your body in one place. To build your plan, the AI is told which
+            movements your injuries rule out, whether you are 60 or older, and whether the plan is
+            without workouts. The coach is told your safety answers and weight when you talk to it.
           </p>
 
           <div className="form-grid">
@@ -492,7 +496,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <div className="notice notice-soft">
               <AlertTriangle />
               <span>
-                {COACH_AND_WORKOUTS_ENABLED
+                {!NUTRITION_ENABLED
+                  ? "Based on your answers, this plan has no workouts. You can still weigh in, count the days you move, and tell your coach how your days go. Talk to your doctor before adding exercise."
+                  : COACH_AND_WORKOUTS_ENABLED
                   ? "Based on your answers we'll keep this to food & habit tracking, with no workout prescriptions. You can always talk to your doctor about adding exercise."
                   : "Based on your answers we'll keep this to food & habit tracking. Talk to your doctor before adding exercise."}
               </span>
@@ -566,7 +572,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             </>
           )}
 
-          {!hasWorkouts && (
+          {!hasWorkouts && NUTRITION_ENABLED && (
             <div className="field">
               <span className="field-label">How active is a typical day?</span>
               <div className="chip-row">
@@ -601,7 +607,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 ))}
               </div>
               <span className="muted small field-hint">
-                We just count the days you record any exercise — nothing is prescribed.
+                We just count the days you record any exercise. Nothing is prescribed.
               </span>
             </div>
           )}
@@ -619,9 +625,25 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         <div className="mode-body wizard-step">
           <WizardHead n={4} title="Review your changes" />
 
-          <p className="plan-summary">
-            We'll update your plan and keep your workouts, groups, and progress exactly where they are.
-          </p>
+          {safetyChanges.length > 0 ? (
+            <>
+              <p className="plan-summary">
+                Some of your plan doesn't fit the injuries you told us about. We'll change this and
+                keep the rest, with your groups and progress:
+              </p>
+              <ul className="plan-summary plan-changes">
+                {safetyChanges.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="plan-summary">
+              {hasWorkouts
+                ? "We'll update your plan and keep your workouts, groups, and progress exactly where they are."
+                : "We'll update your plan and keep the rest exactly where it is."}
+            </p>
+          )}
 
           {tracksFood && localCalorieTarget() != null ? (
             <div className="calorie-callout">
@@ -634,9 +656,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 what the ring on your home screen tracks.
               </span>
             </div>
-          ) : (
+          ) : NUTRITION_ENABLED ? (
             <p className="muted small">Your daily targets stay the same for this kind of plan.</p>
-          )}
+          ) : null}
 
           <div className="wizard-nav">
             <button className="btn" onClick={() => setStep("inputs")}>Back</button>

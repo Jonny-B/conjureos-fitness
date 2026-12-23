@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Goals, MealType, Plan, Profile } from "./types";
 import { DEFAULT_GOALS } from "./types";
+import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
 import { registerActions } from "./bridge/actions";
 import { onAgreementRequest } from "./bridge/agreement";
@@ -23,6 +24,7 @@ import {
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
+  type PlanEdit,
   type WizardBody,
 } from "./features/plan/planService";
 import { DiaryScreen } from "./screens/DiaryScreen";
@@ -231,9 +233,10 @@ export function App() {
   const openWorkout = (next: WorkoutRun) => (unfinished ? askDiscard(next) : startRun(next));
 
   /**
-   * Re-read everything a reset can have changed. Bumping `nonce` alone only
-   * makes mounted screens refetch THEIR data — the plan lives in App state, so
-   * clearing it left the Plan tab rendering a plan that no longer existed.
+   * Re-read everything a reset, or another device, can have changed. Bumping
+   * `nonce` alone only makes mounted screens refetch THEIR data — the plan lives
+   * in App state, so clearing it left the Plan tab rendering a plan that no
+   * longer existed.
    */
   const onDataCleared = useCallback(async () => {
     const repo = await getRepository();
@@ -243,6 +246,9 @@ export function App() {
     setPlan(existingPlan);
     setNonce((n) => n + 1);
   }, []);
+
+  // What another device or tab saved, taken in while this one is open.
+  useEffect(() => onStoreArrived(() => void onDataCleared()), [onDataCleared]);
 
   useEffect(() => {
     let alive = true;
@@ -408,7 +414,7 @@ export function App() {
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: { endDate?: string; durationWeeks?: number }) => {
+    async (body: WizardBody, patch: PlanEdit) => {
       if (!plan) return;
       const res = await modifyPlanInPlace(plan, body, patch, {
         currentProfile: profile,
