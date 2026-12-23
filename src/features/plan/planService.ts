@@ -28,7 +28,7 @@ import { getRepository } from "../../data/repository";
 import { persist } from "../../data/saveFailure";
 import { newId } from "../../data/id";
 import { measureSession, recordBenchmarkResult } from "./program";
-import { calibrateToBenchmark, maybeAdapt } from "./analyze";
+import { SESSION_LIMIT, adjustPlan, analyzeRecent, calibrateToBenchmark, shouldAnalyze } from "./analyze";
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
@@ -63,6 +63,20 @@ const AGE_FOR_BAND: Record<AgeBand, number> = {
 export async function loadPlan(): Promise<Plan | null> {
   const repo = await getRepository();
   return repo.getPlan().catch(() => null);
+}
+
+/** The plan as stored right now, or `fallback` when it cannot be read. A slow AI
+ *  answer is applied to this, never to the plan as it was when it was asked. */
+async function storedPlan(fallback: Plan): Promise<Plan | null> {
+  const repo = await getRepository();
+  return repo.getPlan().catch(() => fallback);
+}
+
+/** The same workouts and targets, whatever was ticked off meanwhile. */
+function sameWork(a: WorkoutProgram, b: WorkoutProgram): boolean {
+  const work = (p: WorkoutProgram) =>
+    JSON.stringify([p.workouts.map((pw) => pw.workout), p.benchmarks.map((x) => [x.exerciseKey, x.target])]);
+  return work(a) === work(b);
 }
 
 /**
@@ -295,9 +309,11 @@ export async function clearPlan(): Promise<void> {
 
 /**
  * Persist a finished session, then run the adaptive loop: fold any benchmark
- * result into the program (measurement), then — every N sessions — let the AI
- * propose a bounded, re-validated adjustment (adaptation). The plan is saved at
- * most once. Returns the (possibly updated) plan for the caller to set in state.
+ * result into the program (measurement) and save it with the workout's tick,
+ * then — after an assessment, or every N sessions — ask the AI for a bounded
+ * adjustment (adaptation). The adjustment goes on the plan as it is stored by
+ * then, and is dropped when its workouts were changed meanwhile. Returns the
+ * (possibly updated) plan for the caller to set in state.
  */
 export async function recordSessionAndAdapt(
   plan: Plan | null,
@@ -305,6 +321,8 @@ export async function recordSessionAndAdapt(
   opts?: {
     /** The ProgramWorkout this session fulfilled — checks it off in its group. */
     programWorkoutId?: string;
+    /** Called once the tick and the result are saved, before the AI is asked. */
+    onSaved?: (plan: Plan) => void;
   },
 ): Promise<Plan | null> {
   // The agreement to keep health data this workout is recorded under. A plan
@@ -317,46 +335,50 @@ export async function recordSessionAndAdapt(
 
   const measuresBenchmark = Boolean(session.benchmarkId || session.benchmarkIds?.length);
 
-  let next: Plan = plan;
+  let program = plan.program;
   if (opts?.programWorkoutId) {
-    const done = setWorkoutDone(plan.program, opts.programWorkoutId, true, session.completedAt);
-    if (done !== plan.program) next = { ...plan, program: done };
+    program = setWorkoutDone(program, opts.programWorkoutId, true, session.completedAt);
   }
   let baselineJustSet = false;
   if (measuresBenchmark) {
-    const before = next.program!;
-    const program = recordBenchmarkResult(before, session);
-    if (program !== before) {
-      next = { ...next, program };
-      // A benchmark whose baseline flipped null → value this fold-in means the
-      // user just did their first assessment — time to calibrate the program.
-      // (recordBenchmarkResult preserves benchmark order, so indexes align.)
-      baselineJustSet = before.benchmarks.some(
-        (b, i) => b.baseline == null && program.benchmarks[i]?.baseline != null,
-      );
-    }
+    const before = program;
+    program = recordBenchmarkResult(before, session);
+    // A benchmark whose baseline flipped null → value this fold-in means the
+    // user just did their first assessment — time to calibrate the program.
+    // (recordBenchmarkResult preserves benchmark order, so indexes align.)
+    baselineJustSet = before.benchmarks.some(
+      (b, i) => b.baseline == null && program.benchmarks[i]?.baseline != null,
+    );
   }
 
-  try {
-    const sessions = await repo.listWorkoutSessions(200);
-    // Feed the coach's memory of the user (stated dislikes/constraints + recent
-    // reflections) into the program engine so adaptation honors their feedback.
-    const prefs = await coachPreferences();
-    if (baselineJustSet) {
-      // Benchmark-first: the assessment just set the baselines, so tune the
-      // provisional workouts to the measured capacity before the periodic loop.
-      next = await calibrateToBenchmark(next, sessions, prefs);
-    } else {
-      const adapted = await maybeAdapt(next, sessions, prefs);
-      if (adapted) next = adapted;
-    }
-  } catch {
-    /* AI/adaptation is best-effort; keep the measurement result */
+  const next: Plan = program === plan.program ? plan : { ...plan, program };
+  if (next !== plan) {
+    const saved = await persist("your plan", repo.savePlan(next));
+    opts?.onSaved?.(next);
+    if (!saved) return next;
   }
 
-  if (!stillCollecting(collecting)) return plan;
-  if (next !== plan) await persist("your plan", repo.savePlan(next));
-  return next;
+  const readAt = new Date().toISOString();
+  const sessions = await repo.listWorkoutSessions(SESSION_LIMIT).catch(() => [] as WorkoutSession[]);
+  // Benchmark-first: the assessment just set the baselines, so tune the
+  // provisional workouts to the measured capacity before the periodic loop.
+  if (!baselineJustSet && !shouldAnalyze(next, sessions)) return next;
+  // Feed the coach's memory of the user (stated dislikes/constraints + recent
+  // reflections) into the program engine so adaptation honors their feedback.
+  const prefs = await coachPreferences();
+  const adj = await (baselineJustSet ? calibrateToBenchmark : analyzeRecent)(program, sessions, prefs);
+  if (!stillCollecting(collecting)) return next;
+
+  const current = await storedPlan(next);
+  if (current?.id !== next.id || !current.program) return current;
+  let result = current.program;
+  if (adj && sameWork(result, program)) result = adjustPlan(current, adj).program ?? result;
+  // The pass counts even when it changed nothing, so the next one waits its turn.
+  if (!baselineJustSet) result = { ...result, analysisCursor: sessions.length, analyzedAt: readAt };
+  if (result === current.program) return current;
+  const adapted: Plan = { ...current, program: result };
+  await persist("your plan", repo.savePlan(adapted));
+  return adapted;
 }
 
 /** Manually toggle a program workout's done state (skipped workouts shouldn't
@@ -374,15 +396,20 @@ export async function toggleWorkoutDone(plan: Plan, programWorkoutId: string, do
 /** Advance to the next group (generating it when needed) and persist. The next
  *  group's progression is shaped by recorded stats AND the coach's memory of the
  *  user's feedback/preferences. */
-export async function startNextGroup(plan: Plan): Promise<Plan> {
+export async function startNextGroup(plan: Plan): Promise<Plan | null> {
   // A group built from an answer that lands after consent to keep health data
   // was withdrawn is not saved (ConjureOS #1163).
   const collecting = healthConsentGeneration();
   const repo = await getRepository();
-  const sessions = await repo.listWorkoutSessions(200).catch(() => [] as WorkoutSession[]);
-  const next = await advanceToNextGroup(plan, sessions, await coachPreferences());
+  const sessions = await repo.listWorkoutSessions(SESSION_LIMIT).catch(() => [] as WorkoutSession[]);
+  let stored = plan as Plan | null;
+  const next = await advanceToNextGroup(plan, sessions, await coachPreferences(), async () => {
+    stored = await storedPlan(plan);
+    return stored?.id === plan.id ? stored : null;
+  });
   if (!stillCollecting(collecting)) return plan;
-  if (next !== plan) await persist("your plan", repo.savePlan(next));
+  if (stored?.id !== plan.id) return stored; // cleared or replaced meanwhile
+  if (next !== plan && next !== stored) await persist("your plan", repo.savePlan(next));
   return next;
 }
 
@@ -471,6 +498,7 @@ export async function recordManualBenchmarkEntry(
   plan: Plan,
   programWorkoutId: string,
   entries: ManualBenchmarkEntry[],
+  onSaved?: (plan: Plan) => void,
 ): Promise<Plan | null> {
   const program = plan.program;
   if (!program || entries.length === 0) return plan;
@@ -519,7 +547,7 @@ export async function recordManualBenchmarkEntry(
   );
   if (!measurable) return plan;
 
-  return recordSessionAndAdapt(plan, session, { programWorkoutId });
+  return recordSessionAndAdapt(plan, session, { programWorkoutId, onSaved });
 }
 
 /** Heuristic: a benchmark keyed to a run/ride/row-style movement records its

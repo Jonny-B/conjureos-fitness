@@ -41,6 +41,8 @@ vi.mock("../bridge/vfs", () => ({
 }));
 
 let profile: Profile | null;
+/** The plan on file before a test saves another. */
+let onFile: Plan | null;
 const saved = { plans: [] as Plan[], profiles: [] as Profile[], sessions: [] as WorkoutSession[] };
 vi.mock("../data/repository", () => ({
   getRepository: async () => ({
@@ -49,6 +51,7 @@ vi.mock("../data/repository", () => ({
       saved.profiles.push(p);
       profile = p;
     },
+    getPlan: async () => saved.plans.at(-1) ?? onFile,
     savePlan: async (p: Plan) => void saved.plans.push(p),
     saveGoals: async () => {},
     getGoals: async () => DEFAULT_GOALS,
@@ -178,6 +181,7 @@ beforeEach(async () => {
   complete.mockReset();
   for (const k of Object.keys(files)) delete files[k];
   profile = { ...PERSON };
+  onFile = makePlan();
   saved.plans = [];
   saved.profiles = [];
   saved.sessions = [];
@@ -211,12 +215,12 @@ const FEATURES: { name: string; answer: string; run: () => Promise<unknown> }[] 
   {
     name: "adapting the program",
     answer: ADJUST,
-    run: async () => (await import("./plan/analyze")).analyzeAndAdapt(makePlan(), [SESSION, SESSION, SESSION]),
+    run: async () => (await import("./plan/analyze")).analyzeRecent(makePlan().program!, [SESSION, SESSION, SESSION]),
   },
   {
     name: "calibrating to a benchmark",
     answer: ADJUST,
-    run: async () => (await import("./plan/analyze")).calibrateToBenchmark(makePlan(), [SESSION]),
+    run: async () => (await import("./plan/analyze")).calibrateToBenchmark(makePlan().program!, [SESSION]),
   },
   {
     name: "writing the next group",
@@ -339,7 +343,7 @@ describe("a withdrawal on another device reaches an open session", () => {
     await agree();
     withdrawElsewhereWhileOut(ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await settle(startNextGroup(makePlan(true)));
+    await settle(startNextGroup((onFile = makePlan(true))));
     expect(complete).toHaveBeenCalledTimes(1);
     expect(nextGroupReps()).not.toContain(8);
   });
@@ -348,7 +352,7 @@ describe("a withdrawal on another device reaches an open session", () => {
     await agree();
     complete.mockImplementation(async () => ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await startNextGroup(makePlan(true));
+    await startNextGroup((onFile = makePlan(true)));
     expect(nextGroupReps()).toEqual([8]);
   });
 
@@ -465,14 +469,17 @@ describe("the workout engine saves no plan from an answer that lands after a wit
     const { recordSessionAndAdapt } = await import("./plan/planService");
     await settle(recordSessionAndAdapt(makePlan(), { ...SESSION, id: "s3" }, { programWorkoutId: "pw" }));
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(saved.plans).toEqual([]);
+    // The tick is the person's own and was saved before the request; the answer changes nothing.
+    expect(saved.plans).toHaveLength(1);
+    expect(saved.plans[0]!.program!.workouts[0]!.completedAt).toBeTruthy();
+    expect(saved.plans[0]!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(10);
   });
 
   it("not when it starts the next group", async () => {
     await agree();
     withdrawWhileOut(ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await settle(startNextGroup(makePlan(true)));
+    await settle(startNextGroup((onFile = makePlan(true))));
     expect(complete).toHaveBeenCalledTimes(1);
     expect(saved.plans).toEqual([]);
   });
@@ -481,7 +488,7 @@ describe("the workout engine saves no plan from an answer that lands after a wit
     await agree();
     complete.mockImplementation(async () => ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await startNextGroup(makePlan(true));
+    await startNextGroup((onFile = makePlan(true)));
     expect(saved.plans).toHaveLength(1);
   });
 });

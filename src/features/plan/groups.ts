@@ -21,8 +21,7 @@
 import type { Plan, ProgramWorkout, WorkoutProgram, WorkoutSession } from "../../types";
 import { newId } from "../../data/id";
 import { completeUnderAgreement } from "../aiGate";
-import { applyAdjustment, buildAnalysisPrompt, parseAdjustment } from "./analyze";
-import { validateProgram } from "./validate";
+import { adjustPlan, buildAnalysisPrompt, parseAdjustment } from "./analyze";
 
 /** Default groups per cycle: 1 evaluation + 3 training groups. */
 export const DEFAULT_GROUPS_PER_CYCLE = 4;
@@ -156,12 +155,11 @@ async function buildGroup(
       tier: "capable",
     });
     const adj = parseAdjustment(raw);
-    if (adj && (adj.changes.length > 0 || adj.deload)) {
+    if (adj) {
       // Never let a group progression move the benchmark targets — that's the
       // evaluation/adaptation loop's job.
-      const progressed = applyAdjustment(temp, { ...adj, benchmarkTargetDelta: undefined });
-      const reasons = validateProgram(progressed, plan.mode, plan.safety.injuries ?? []);
-      if (reasons.length === 0) return progressed.workouts;
+      const { program: progressed } = adjustPlan({ ...plan, program: temp }, { ...adj, benchmarkTargetDelta: undefined });
+      if (progressed) return progressed.workouts;
     }
   } catch {
     /* AI unavailable — the plain clone stands */
@@ -174,11 +172,15 @@ async function buildGroup(
  * plan (the caller persists it), or the same plan when the current group isn't
  * finished. Prunes retention to: latest evaluation group ∪ latest training
  * group ∪ the new current group.
+ *
+ * `reread` gives the plan as it stands once the group is written, which can take
+ * a while: the group is added to that one, so a change made meanwhile stays.
  */
 export async function advanceToNextGroup(
   plan: Plan,
   sessions: WorkoutSession[],
   preferences?: string,
+  reread: () => Promise<Plan | null> = async () => plan,
 ): Promise<Plan> {
   const program = plan.program;
   if (!program) return plan;
@@ -191,21 +193,28 @@ export async function advanceToNextGroup(
     existing.length > 0 ? existing : await buildGroup(plan, program, next, sessions, preferences);
   if (nextWorkouts.length === 0) return plan;
 
+  const now = await reread();
+  if (!now) return plan;
+  const base = now.program;
+  if (!base || currentGroup(base) !== cur || !isGroupComplete(base, cur)) return now;
+  // Written for other safety answers than the ones that hold now.
+  if (existing.length === 0 && JSON.stringify(now.safety) !== JSON.stringify(plan.safety)) return now;
+
   // Retention: keep the templates (latest eval + latest training groups) and
   // the new group; drop older training clutter. Dedup by id.
   const keep = new Map<string, ProgramWorkout>();
   for (const pw of [
-    ...latestGroupWhere(program, (w) => w.isBenchmark === true),
-    ...latestGroupWhere(program, (w) => !w.isBenchmark),
-    ...nextWorkouts,
+    ...latestGroupWhere(base, (w) => w.isBenchmark === true),
+    ...latestGroupWhere(base, (w) => !w.isBenchmark),
+    ...(existing.length > 0 ? workoutsInGroup(base, next) : nextWorkouts),
   ]) {
     keep.set(pw.id, pw);
   }
 
   const updated: WorkoutProgram = {
-    ...program,
+    ...base,
     workouts: [...keep.values()].sort((a, b) => groupOf(a) - groupOf(b)),
     currentGroup: next,
   };
-  return { ...plan, program: updated };
+  return { ...now, program: updated };
 }
