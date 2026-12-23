@@ -168,10 +168,18 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
  *    on code paths that read Goals directly).
  */
 export async function commitNewPlan(
-  plan: Plan,
-  ctx: { body?: WizardBody; currentProfile: Profile | null; currentGoals: Goals },
+  created: Plan,
+  /** `seen`: the plan the wizard was opened to edit. */
+  ctx: { body?: WizardBody; currentProfile: Profile | null; currentGoals: Goals; seen?: Plan | null },
 ): Promise<CommitResult> {
   const repo = await getRepository();
+  // An answer given on another device since then goes along, and what it rules
+  // out waits on the Plan tab.
+  const before = ctx.seen && (await repo.getPlan().catch(() => null));
+  const plan: Plan =
+    ctx.seen && before?.id === ctx.seen.id
+      ? { ...created, safety: { ...created.safety, ...editedAnswers(before.safety, ctx.seen.safety, created.safety) } }
+      : created;
   await persist("your plan", repo.savePlan(plan));
 
   let profile = ctx.currentProfile;

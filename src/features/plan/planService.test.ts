@@ -318,3 +318,27 @@ describe("applyCoachPlanChange", () => {
     expect((await repo.getProfile())?.weightKg).toBe(82);
   });
 });
+
+describe("a new plan built from an Edit plan screen that was behind (bug hunt D8, merge review)", () => {
+  beforeEach(() => __resetRepository());
+  const ctx = { currentProfile: cogProfile, currentGoals: { calories: 2000, protein: 1, carbs: 1, fat: 1 } };
+  const old = plan.safety;
+  const phone = { ...old, pregnant: true, injuries: ["knee"], answeredAt: "2026-08-01T00:00:00.000Z" };
+  const build = async (created: Partial<Plan["safety"]>, seen: Plan["safety"]) => {
+    await (await getRepository()).savePlan({ ...plan, safety: phone });
+    const res = await commitNewPlan({ ...plan, id: "p2", safety: { ...old, ...created } }, { ...ctx, seen: { ...plan, safety: seen } });
+    expect((await (await getRepository()).getPlan())!.safety).toEqual(res.plan.safety);
+    return res.plan.safety;
+  };
+
+  it("takes along what another device answered meanwhile", async () => {
+    expect(await build({}, old)).toMatchObject({ pregnant: true, injuries: ["knee"], answeredAt: phone.answeredAt });
+    expect(await build({ cardiacFlag: true }, old)).toMatchObject({ pregnant: true, cardiacFlag: true });
+  });
+
+  it("goes by the person who saw them and changed them", async () => {
+    const said = await build({}, phone);
+    expect(said).toMatchObject({ pregnant: false, injuries: [] });
+    expect(said.answeredAt! > phone.answeredAt).toBe(true);
+  });
+});

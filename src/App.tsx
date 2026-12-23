@@ -437,12 +437,13 @@ export function App() {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/workout history is separate and
       // untouched).
-      if (plan) await archivePlan(plan);
-      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals });
+      const outgoing = await latestPlan();
+      if (outgoing) await archivePlan(outgoing);
+      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen: planEditor });
       // Coach continuity: the plan swap is a new episode on an unbroken
       // history — record it so the coach references the archive, not confusion.
       // Never throws: a failed write is reported to the user inside remember().
-      void recordPlanStarted(res.plan, plan);
+      void recordPlanStarted(res.plan, outgoing);
       setPlan(res.plan);
       setProfile(res.profile);
       setGoals(res.goals);
@@ -452,7 +453,7 @@ export function App() {
       setNonce((n) => n + 1);
       setTab(START_TAB);
     },
-    [plan, profile, goals],
+    [planEditor, profile, goals],
   );
 
   // Edit-mode, non-forking change: modify the current plan in place (keep id,
