@@ -20,7 +20,7 @@
  * agreement to old wording is not agreement to new wording.
  */
 
-import { readJson, writeJsonOrThrow } from "../bridge/vfs";
+import { readText, writeJsonOrThrow } from "../bridge/vfs";
 import { withdrawChatAgreement, withdrawStaleChatAgreement } from "./chatConsent";
 
 export const HEALTH_CONSENT_VERSION = 2;
@@ -53,6 +53,18 @@ export interface HealthConsent {
  */
 type SessionConsent = "unknown" | "granted" | "absent" | "withdrawn";
 let session: SessionConsent = "unknown";
+/**
+ * What the gate's read found when there was no current agreement: one to an
+ * older wording, a file that could not be read, or nothing. The agreement
+ * screen says which, so nobody who has used the app is met as a stranger.
+ */
+export type AgreementBefore = "older" | "unread" | "none";
+let before: AgreementBefore = "none";
+export const agreementBefore = (): AgreementBefore => before;
+
+/** How long to wait before each new try at a file that could not be read. */
+const READ_AGAIN_MS = [250, 750];
+
 /** Bumped by every record and withdrawal, so a read that started before one does not overrule it. */
 let decisions = 0;
 
@@ -102,7 +114,9 @@ export async function healthConsentOnFile(): Promise<boolean> {
 /**
  * The gate's read. Whether a current agreement is on file. Fails CLOSED: an
  * unreadable file is an unknown agreement, and an unknown agreement is not an
- * agreement. A withdrawal in this session stands over whatever the file says.
+ * agreement. But a read that failed says nothing either: it is tried again, and
+ * it settles nothing. A withdrawal in this session stands over whatever the
+ * file says.
  *
  * With no agreement on file, a Chat agreement still there is stale, and
  * ConjureOS reads that file alone, so it is withdrawn before this answers
@@ -110,9 +124,20 @@ export async function healthConsentOnFile(): Promise<boolean> {
  */
 export async function loadHealthConsent(): Promise<boolean> {
   if (session === "withdrawn") return false;
-  const before = decisions;
-  const onFile = await readAgreement();
-  if (decisions !== before) return session === "granted";
+  const since = decisions;
+  let file = await readFile();
+  for (const ms of READ_AGAIN_MS) {
+    if (file) break;
+    await new Promise((r) => setTimeout(r, ms));
+    file = await readFile();
+  }
+  if (decisions !== since) return session === "granted";
+  if (!file) {
+    before = "unread";
+    return session === "granted";
+  }
+  const onFile = current(file.raw) !== undefined;
+  before = isOlder(file.raw) ? "older" : "none";
   session = onFile ? "granted" : "absent";
   if (onFile) return true;
   await withdrawStaleChatAgreement();
@@ -127,10 +152,46 @@ async function readAgreement(): Promise<boolean> {
 
 /** The current agreement in the file, or undefined. Reads it and changes nothing. */
 async function readStored(): Promise<HealthConsent | undefined> {
-  const stored = await readJson<HealthConsent | null>(PATH, null).catch(() => null);
-  return !!stored && stored.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string"
-    ? stored
+  const file = await readFile();
+  return file ? current(file.raw) : undefined;
+}
+
+/** What the file holds (undefined when there is none, or not JSON), or null when
+ *  it could not be read. */
+async function readFile(): Promise<{ raw: unknown } | null> {
+  let text: string | null;
+  try {
+    text = await readText(PATH);
+  } catch {
+    return null;
+  }
+  try {
+    return { raw: text == null ? undefined : JSON.parse(text) };
+  } catch {
+    return { raw: undefined };
+  }
+}
+
+function current(raw: unknown): HealthConsent | undefined {
+  const stored = raw as Partial<HealthConsent> | null | undefined;
+  return stored?.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string"
+    ? (stored as HealthConsent)
     : undefined;
+}
+
+function isOlder(raw: unknown): boolean {
+  const stored = raw as Partial<HealthConsent> | null | undefined;
+  return (
+    typeof stored?.acceptedAt === "string" && typeof stored.version === "number" && stored.version < HEALTH_CONSENT_VERSION
+  );
+}
+
+/** Whether there is no agreement, for certain: withdrawn here, or the file was
+ *  read and holds none. A read that failed is not that. */
+export async function healthAgreementGone(): Promise<boolean> {
+  if (session === "withdrawn") return true;
+  const file = await readFile();
+  return file !== null && !current(file.raw);
 }
 
 /**
@@ -165,11 +226,20 @@ export async function healthAgreementOnFile(): Promise<string | undefined> {
  * are never on file together, and while it cannot be cleared this is not
  * written either: the next session asks again and clears it then (#1230
  * review). Agreeing here never agrees Chat.
+ *
+ * Someone asked only because the file could not be read may have agreed all
+ * along: when it can be read by now, it and Chat's answer stand.
  */
 export async function recordHealthConsent(): Promise<boolean> {
+  const withdrew = session === "withdrawn";
   session = "granted";
   const mine = ++decisions;
-  if (!(await withdrawStaleChatAgreement())) return false;
+  if (before === "unread" && !withdrew) {
+    const file = await readFile();
+    if (mine !== decisions) return false;
+    if (file && current(file.raw)) return true;
+  }
+  if ((withdrew || (await healthAgreementGone())) && !(await withdrawStaleChatAgreement())) return false;
   // A withdrawal, or another agreement, given meanwhile is the later answer.
   if (mine !== decisions) return false;
   try {

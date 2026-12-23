@@ -58,12 +58,15 @@ let consentGranted = true;
 // What the file says right now (healthAgreementOnFile re-reads it), and the
 // session's generation, which a withdrawal moves.
 let agreementOnFile = true;
+/** The file is there and cannot be read right now. */
+let agreementUnread = false;
 let generation = 0;
 vi.mock("../features/healthConsent", () => ({
   healthConsentOnFile: async () => consentGranted,
   healthConsentGranted: () => consentGranted,
   loadHealthConsent: async () => consentGranted,
-  healthAgreementOnFile: async () => (consentGranted && agreementOnFile ? "2026-01-01T00:00:00Z" : undefined),
+  healthAgreementGone: async () => !agreementUnread && !(consentGranted && agreementOnFile),
+  healthAgreementOnFile: async () => (consentGranted && agreementOnFile && !agreementUnread ? "2026-01-01T00:00:00Z" : undefined),
   healthConsentGeneration: () => generation,
   stillCollecting: (g: number) => consentGranted && g === generation,
 }));
@@ -90,6 +93,7 @@ let actions: Record<string, Handler> = {};
 beforeEach(async () => {
   consentGranted = true;
   agreementOnFile = true;
+  agreementUnread = false;
   generation = 0;
   chatOnFile = true;
   chatHeldHere = false;
@@ -623,6 +627,12 @@ describe("a read for a model needs both agreements", () => {
     agreementOnFile = false;
     await expect(call("listWorkouts", forModel())).rejects.toThrow(NEEDS_KEEP);
     expect(staleChatCleared).toBe(1);
+  });
+
+  it("does not clear it when the file could only not be read (bug hunt D8)", async () => {
+    agreementUnread = true;
+    await expect(call("listWorkouts", forModel())).rejects.toThrow(/^NEEDS_CONSENT:/);
+    expect(staleChatCleared).toBe(0);
   });
 
   it("leaves the Chat agreement alone when both are in place, or when only Chat's is missing", async () => {

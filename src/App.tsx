@@ -8,6 +8,7 @@ import { onAgreementRequest } from "./bridge/agreement";
 import { HealthConsentGate } from "./components/HealthConsentGate";
 import { ChatConsentSheet } from "./components/ChatConsentSheet";
 import {
+  agreementBefore,
   healthAgreementOnFile,
   healthConsentGranted,
   loadHealthConsent,
@@ -492,8 +493,10 @@ export function App() {
   if (consent === "no") {
     return (
       <HealthConsentGate
+        before={agreementBefore()}
         withdrawal={withdrawal}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={() => void onDataCleared()}
         onAgree={() => {
           setWithdrawal("saved");
           const chatAsked = chatAfterKeep.current;

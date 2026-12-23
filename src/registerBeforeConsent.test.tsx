@@ -20,6 +20,7 @@ const registerActions = vi.fn(async () => {});
 
 vi.mock("./bridge/actions", () => ({ registerActions: () => registerActions() }));
 vi.mock("./features/healthConsent", () => ({
+  agreementBefore: () => "none",
   loadHealthConsent: async () => false,
   recordHealthConsent: async () => true,
   healthConsentGranted: () => false,

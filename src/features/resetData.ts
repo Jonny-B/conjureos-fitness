@@ -13,7 +13,7 @@
  */
 
 import { getRepository } from "../data/repository";
-import { vfs } from "../bridge/vfs";
+import { brokenCopy, vfs } from "../bridge/vfs";
 import { clearUnfinished } from "./unfinished";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "./flags";
 
@@ -49,12 +49,27 @@ export const HISTORY_ITEMS: { kind: HistoryKind; label: string; desc: string }[]
   { kind: "planHistory", label: "Past plans", desc: "Only the archive of previous plans" },
 ];
 
-/** Delete a file. One that is not there is cleared already. */
+/** Delete a file, and a broken one set aside for it. One that is not there is
+ *  cleared already. */
 async function rm(path: string): Promise<void> {
+  for (const p of [path, brokenCopy(path)]) {
+    try {
+      await vfs.rm(p);
+    } catch (err) {
+      if (await vfs.exists(p)) throw err;
+    }
+  }
+}
+
+/** Whether the app holds anything to clear. When that cannot be told, it says yes. */
+export async function hasHistory(): Promise<boolean> {
   try {
-    await vfs.rm(path);
-  } catch (err) {
-    if (await vfs.exists(path)) throw err;
+    const repo = await getRepository();
+    if ((await repo.getPlan()) || (await repo.listWeights()).length || (await repo.listWorkoutSessions(1)).length) return true;
+    for (const f of ["coach.json", "coach-chat.json", "plan-archive.json"]) if (await vfs.exists(f)) return true;
+    return false;
+  } catch {
+    return true;
   }
 }
 

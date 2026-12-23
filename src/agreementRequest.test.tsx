@@ -62,6 +62,7 @@ let onFile = false;
 
 vi.mock("./bridge/actions", () => ({ registerActions: () => registerActions() }));
 vi.mock("./features/healthConsent", () => ({
+  agreementBefore: () => "none",
   loadHealthConsent: async () => onFile,
   recordHealthConsent: async () => {
     onFile = true;

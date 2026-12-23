@@ -11,21 +11,28 @@
 import { useState } from "react";
 import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
+import { ResetHealthData } from "./ResetHealthData";
 import {
+  CONSENT_AGAIN,
   CONSENT_APP_NAME,
   CONSENT_BODY,
   CONSENT_CHECKBOX,
   WITHDRAW_CHAT_NOT_SAVED,
   WITHDRAW_NOT_SAVED,
 } from "../features/healthConsentCopy";
-import type { WithdrawalSaved } from "../features/healthConsent";
+import type { AgreementBefore, WithdrawalSaved } from "../features/healthConsent";
+import { hasHistory } from "../features/resetData";
 
 export function HealthConsentGate({
   onAgree,
+  before = "none",
   withdrawal = "saved",
   onRetryWithdrawal,
+  onDataCleared,
 }: {
   onAgree: () => void;
+  /** What was found of an earlier agreement. */
+  before?: AgreementBefore;
   /**
    * What a withdrawal in this session saved: anything but "saved" says so and
    * offers a retry, and "chat_not_saved" says it is ConjureOS Chat's.
@@ -33,9 +40,11 @@ export function HealthConsentGate({
   withdrawal?: WithdrawalSaved;
   /** Save that withdrawal again. */
   onRetryWithdrawal?: () => Promise<unknown>;
+  onDataCleared?: () => void;
 }) {
   const [checked, setChecked] = useState(false);
-  const [declined, setDeclined] = useState(false);
+  // Said no: whether anything they saved before is still here to delete.
+  const [declined, setDeclined] = useState<{ stored: boolean } | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -71,6 +80,8 @@ export function HealthConsentGate({
             </>
           )}
 
+          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}</p>}
+
           <div className="notice disclaimer-lead">
             <strong>Your health data in {CONSENT_APP_NAME}</strong>
           </div>
@@ -93,21 +104,36 @@ export function HealthConsentGate({
               checked={checked}
               onChange={(e) => {
                 setChecked(e.target.checked);
-                setDeclined(false);
+                setDeclined(null);
               }}
             />
             <span>{CONSENT_CHECKBOX}</span>
           </label>
 
-          {declined && (
+          {declined && !declined.stored && (
             <p className="muted small" role="status">
               Nothing you do here is saved. {CONSENT_APP_NAME} cannot keep a record for you without your
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}
+          {declined?.stored && (
+            <>
+              <p className="muted small" role="status">
+                {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
+                screen until you agree. What you saved before is still here. You can delete it below, or
+                close the app and leave it.
+              </p>
+              <div className="section-label">Reset health data</div>
+              <ResetHealthData onDataCleared={onDataCleared} />
+            </>
+          )}
 
           <div className="disclaimer-actions">
-            <button type="button" className="btn" onClick={() => setDeclined(true)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void hasHistory().then((stored) => setDeclined({ stored }))}
+            >
               Not now
             </button>
             {/* Not while a retry is clearing the file: agreeing then could

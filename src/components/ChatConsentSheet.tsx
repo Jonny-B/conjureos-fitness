@@ -10,9 +10,11 @@
  * place, and checks again before an Allow is saved.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { chatAllowedBefore } from "../features/chatConsent";
 import { useScrollLock } from "../hooks/useScrollLock";
 import {
+  CHAT_AGAIN,
   CHAT_ASKED,
   CHAT_CHOICE,
   CHAT_INTRO,
@@ -38,7 +40,15 @@ export function ChatConsentSheet({
   onDismiss: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [again, setAgain] = useState(false);
   useScrollLock();
+  useEffect(() => {
+    let alive = true;
+    void chatAllowedBefore().then((yes) => alive && setAgain(yes));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <div className="sheet-backdrop" onClick={onDismiss}>
@@ -55,6 +65,7 @@ export function ChatConsentSheet({
 
         <div className="sheet-body">
           {asked && <p>{CHAT_ASKED}</p>}
+          {again && <p>{CHAT_AGAIN}</p>}
           <p className="muted small">{CHAT_INTRO}</p>
 
           <div className="section-label">What Chat can read</div>

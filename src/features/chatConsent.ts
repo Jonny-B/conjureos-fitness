@@ -133,6 +133,13 @@ export async function chatAgreementState(): Promise<ChatAgreementState> {
   return held ?? state;
 }
 
+/** Whether Chat was allowed under an older version, and nothing was answered since. */
+export async function chatAllowedBefore(): Promise<boolean> {
+  if (held) return false;
+  const raw = await readJson<{ acceptedAt?: unknown } | null>(CHAT_CONSENT_FILE, null).catch(() => null);
+  return typeof raw?.acceptedAt === "string" && classify(raw) === "not_answered";
+}
+
 /**
  * When Chat was allowed, as the file says right now, or undefined when it may
  * not use this app's data. Reads the file every time: a withdrawal on another
