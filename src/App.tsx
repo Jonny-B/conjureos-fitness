@@ -52,6 +52,7 @@ import {
 } from "./components/icons";
 import { MEAL_LABELS } from "./types";
 import type { ComponentType } from "react";
+import { useToday } from "./hooks/useToday";
 
 type Tab = "home" | "diary" | "meal" | "add" | "plan" | "journal" | "workouts" | "coach";
 
@@ -79,7 +80,8 @@ function mealForNow(): MealType {
  */
 export function App() {
   const [tab, setTab] = useState<Tab>(START_TAB);
-  const [date, setDate] = useState<string>(todayISO());
+  const today = useToday();
+  const [date, setDate] = useState<string>(today);
   const [goals, setGoals] = useState<Goals>(DEFAULT_GOALS);
   const [profile, setProfile] = useState<Profile | null>(null);
   // v2: the active plan. null → show the "build your plan" banner (no longer a
@@ -134,6 +136,16 @@ export function App() {
   const [checkinDone, setCheckinDone] = useState(true);
   const [checkinDismissed, setCheckinDismissed] = useState(false);
   const [checkinOpen, setCheckinOpen] = useState(false);
+
+  // Past midnight: whoever was looking at today still is.
+  const shownToday = useRef(today);
+  useEffect(() => {
+    const was = shownToday.current;
+    if (today === was) return;
+    shownToday.current = today;
+    setDate((d) => (d === was ? today : d));
+    setNonce((n) => n + 1);
+  }, [today]);
 
   /**
    * Re-read everything a reset can have changed. Bumping `nonce` alone only
