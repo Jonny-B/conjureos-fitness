@@ -3352,7 +3352,8 @@ input[type="date"].text-input {
   color: var(--accent);
   font-weight: 700;
 }
-.coach-plan-note { margin-top: 10px; font-size: 13px; color: var(--good); }
+.coach-plan-note { margin-top: 10px; font-size: 13px; color: var(--good); white-space: pre-wrap; }
+.coach-plan-note.unchanged { color: var(--muted); }
 .coach-reflect .center-fill { display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; min-height: 200px; }
 
 /* Trainer chat */
@@ -3396,6 +3397,19 @@ input[type="date"].text-input {
   border-bottom-left-radius: 6px;
 }
 .coach-msg.typing { color: var(--muted); letter-spacing: 2px; }
+/* The last question has no answer: why, and the way to ask it again. */
+.coach-unanswered {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coach-unanswered .link-btn { flex: none; min-height: 44px; }
+/* Red-flag words: read this before anything goes to the coach. */
+.stop-notice { margin: 8px 0 12px; font-size: 14px; }
+.stop-notice p { margin: 6px 0 0; color: var(--text); }
+.stop-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.stop-notice-actions .btn { flex: 1; min-height: 44px; }
 /* Plan-change proposal card — the coach asks before it changes anything. */
 .coach-proposal {
   align-self: stretch;

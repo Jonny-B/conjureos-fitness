@@ -93,6 +93,23 @@ export async function readJson<T>(path: string, fallback: T): Promise<T> {
   }
 }
 
+/**
+ * Read + JSON.parse a file that is about to be changed and written back. Null
+ * only when there is no such file: a file that is there but cannot be read
+ * right now throws, so nothing is ever written over it.
+ */
+export async function readJsonToEdit<T>(path: string): Promise<T | null> {
+  let text: string;
+  try {
+    text = await vfs.read(path);
+  } catch (err) {
+    // The hosts word a missing file differently, so ask rather than match text.
+    if (await vfs.exists(path)) throw err;
+    return null;
+  }
+  return text.trim() ? (JSON.parse(text) as T) : null;
+}
+
 /** JSON write that throws when it fails, for data the user would miss. */
 export async function writeJsonOrThrow(path: string, value: unknown): Promise<void> {
   await vfs.write(path, JSON.stringify(value));

@@ -1,4 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+
+// Node test environment: give the files a window to live on.
+const g = globalThis as unknown as { window?: unknown };
+if (!g.window) g.window = globalThis;
+
 import type { Plan } from "../../types";
 import { DEFAULT_GOALS } from "../../types";
 import { EMPTY_MEMORY, type CoachContext } from "./model";
@@ -19,7 +24,10 @@ vi.mock("../healthConsent", async (orig) => ({
   stillCollecting: () => true,
 }));
 
-import { coachChat } from "./coach";
+import { getRepository, __resetRepository } from "../../data/repository";
+import { vfs } from "../../bridge/vfs";
+import { applyCheckinChange, coachChat, evaluateCheckin } from "./coach";
+import { loadMemory } from "./memory";
 
 const plan: Plan = {
   id: "p",
@@ -64,7 +72,14 @@ const PROPOSE = `Sounds like the legs are cooked.
 <propose>{ "rationale": "Your last sessions were near-max effort.", "question": "How should we ease off?", "type": "single", "options": [ { "label": "Lighter squats this week" }, { "label": "Swap in lunges" } ] }</propose>`;
 const ADJUST = `<adjust>{ "summary": "Lighter squats", "changes": [ { "op": "setReps", "exerciseKey": "squat", "reps": 8 } ] }</adjust>`;
 
-beforeEach(() => complete.mockReset());
+const stored = async () => (await getRepository()).getPlan();
+
+beforeEach(async () => {
+  complete.mockReset();
+  await vfs.rm("coach.json").catch(() => {});
+  __resetRepository();
+  await (await getRepository()).savePlan(plan);
+});
 
 describe("coachChat — ask before changing the plan", () => {
   it("surfaces a <propose> as a proposal and does NOT change the plan", async () => {
@@ -98,5 +113,116 @@ describe("coachChat — ask before changing the plan", () => {
       canPropose: false,
     });
     expect(out.proposal).toBeUndefined(); // asked too many times → falls through to prose
+  });
+});
+
+describe("coachChat says what really happened to the plan (bug hunt D8 F12)", () => {
+  const answer = (raw: string, on: Plan = plan) => {
+    complete.mockResolvedValueOnce(raw);
+    return coachChat([{ role: "user", content: "yes, apply it" }], { ...ctx, plan: on }, { answering: true });
+  };
+
+  it("a swap of a benchmark exercise changes nothing, and says so", async () => {
+    const out = await answer(
+      'Done, squats are gone.<adjust>{ "summary": "Swapped squats", "changes": [ { "op": "swap", "exerciseKey": "squat", "toName": "Glute Bridge" } ] }</adjust>',
+    );
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toMatch(/^Nothing in your plan changed\. Squat is one of your benchmarks/);
+    expect(out.reply).not.toMatch(/Plan updated|Done/);
+    expect((await stored())!.program).toEqual(plan.program);
+    expect((await loadMemory()).events).toEqual([]);
+  });
+
+  it("a name that is not in the program changes nothing, and says so", async () => {
+    const out = await answer(
+      'All set.<adjust>{ "summary": "Fewer lunges", "changes": [ { "op": "setReps", "exerciseKey": "lunge", "reps": 6 } ] }</adjust>',
+    );
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toContain('"lunge" is not in your program');
+  });
+
+  it("a change that cannot be read changes nothing, and says so", async () => {
+    const out = await answer("All set.<adjust>{ nonsense </adjust>");
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toMatch(/^Nothing in your plan changed/);
+  });
+
+  it("a change that half worked names the half that did not", async () => {
+    const out = await answer(
+      'Done.<adjust>{ "summary": "Easier week", "changes": [ { "op": "setReps", "exerciseKey": "squat", "reps": 8 }, { "op": "setReps", "exerciseKey": "lunge", "reps": 6 } ] }</adjust>',
+    );
+    expect(out.planUpdate?.plan.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
+    expect(out.reply).toMatch(/Plan updated: Easier week/);
+    expect(out.reply).toMatch(/Not changed: "lunge" is not in your program/);
+  });
+
+  it("an end date before the start is not taken, and says so", async () => {
+    const out = await answer('Done.<planchange>{ "summary": "Ends sooner", "endDate": "2026-06-01" }</planchange>');
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toMatch(/^Nothing in your plan changed\. .*end date/i);
+  });
+
+  it("the end date the plan already has is no change", async () => {
+    const out = await answer('Done.<planchange>{ "summary": "Same", "endDate": "2026-07-28" }</planchange>');
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toMatch(/^Nothing in your plan changed/);
+  });
+
+  it("keeps a workout ticked off after the chat opened", async () => {
+    const ticked: Plan = {
+      ...plan,
+      program: { ...plan.program!, workouts: [{ ...plan.program!.workouts[0]!, completedAt: "2026-07-05T10:00:00Z" }] },
+    };
+    await (await getRepository()).savePlan(ticked);
+    const out = await answer(`Done.${ADJUST}`);
+    expect(out.planUpdate).toBeTruthy();
+    expect((await stored())!.program!.workouts[0]!.completedAt).toBe("2026-07-05T10:00:00Z");
+    expect((await stored())!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
+  });
+
+  it("leaves workouts edited after the chat opened alone, and says so", async () => {
+    const edited = structuredClone(plan);
+    edited.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps = 5;
+    await (await getRepository()).savePlan(edited);
+    const out = await answer(`Done.${ADJUST}`);
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.reply).toMatch(/changed while/);
+    expect((await stored())!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(5);
+  });
+});
+
+describe("a check-in asks before it changes the program (bug hunt D8 F11)", () => {
+  const answers = [{ id: "w_free", question: "Anything else?", value: "too hard" }];
+  const checkin = (adjustment: unknown) => {
+    complete.mockResolvedValueOnce(JSON.stringify({ reply: "Tough one.", notes: [], summary: "", adjustment }));
+    return evaluateCheckin("workout", answers, ctx);
+  };
+  const LIGHTER = { summary: "Lighter squats", changes: [{ op: "setReps", exerciseKey: "squat", reps: 8 }] };
+
+  it("offers the change and saves nothing", async () => {
+    const out = await checkin(LIGHTER);
+    expect(out.change?.summary).toBe("Lighter squats");
+    expect(await stored()).toEqual(plan);
+    expect((await loadMemory()).events.map((e) => e.kind)).toEqual(["workout_reflect"]);
+  });
+
+  it("applies it once the person says so, and remembers it", async () => {
+    const out = await checkin(LIGHTER);
+    const done = await applyCheckinChange(out.change!);
+    expect(done.plan?.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
+    expect(done.message).toMatch(/Plan updated: Lighter squats/);
+    expect(await stored()).toEqual(done.plan);
+    expect((await loadMemory()).events[0]!.kind).toBe("plan_adjusted");
+  });
+
+  it("offers nothing when the change would do nothing", async () => {
+    const out = await checkin({ summary: "Fewer lunges", changes: [{ op: "setReps", exerciseKey: "lunge", reps: 6 }] });
+    expect(out.change).toBeUndefined();
+  });
+
+  it("tells the model that the app asks first", async () => {
+    await checkin(null);
+    const { system } = (complete.mock.calls as unknown as [{ system: string }][])[0]![0];
+    expect(system).toMatch(/asks them first/);
   });
 });

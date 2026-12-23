@@ -1,13 +1,13 @@
 /**
  * Coach memory persistence: one VFS doc, load-merge-save. The VFS is the same
- * on every backend. A failed write is reported through reportSaveFailure
- * (logged, and the user is told), never thrown, so callers keep going with the
- * returned in-memory result.
+ * on every backend. A failed save is reported (logged, and the user is told
+ * once), never thrown, so callers keep going. A file that is there but cannot
+ * be read is never written over: what it holds is worth more than one note.
  */
 
 import type { Plan } from "../../types";
-import { readJson, writeJsonOrThrow } from "../../bridge/vfs";
-import { reportSaveFailure } from "../../data/saveFailure";
+import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
+import { persistTellingOnce } from "../../data/saveFailure";
 import { EMPTY_MEMORY, type CoachEvent, type CoachMemory, type CoachMetric } from "./model";
 
 const MEMORY_PATH = "coach.json";
@@ -17,15 +17,19 @@ const MAX_NOTES = 40;
 const MAX_EVENTS = 100;
 const MAX_METRICS = 200;
 
+async function readMemory(): Promise<CoachMemory> {
+  const m = await readJsonToEdit<CoachMemory>(MEMORY_PATH);
+  if (!m || m.v !== 1 || !Array.isArray(m.notes)) return structuredClone(EMPTY_MEMORY);
+  return m;
+}
+
 /**
  * Read the coach's durable memory of the user. Returns a fresh empty memory
- * — never null and never throws — when the file is missing, corrupt, or
+ * — never null and never throws — when the file is missing, unreadable, or
  * written by an older schema version.
  */
 export async function loadMemory(): Promise<CoachMemory> {
-  const m = await readJson<CoachMemory>(MEMORY_PATH, EMPTY_MEMORY);
-  if (!m || m.v !== 1 || !Array.isArray(m.notes)) return structuredClone(EMPTY_MEMORY);
-  return m;
+  return readMemory().catch(() => structuredClone(EMPTY_MEMORY));
 }
 
 /** An incremental update to coach memory. Every field is merge-only: nothing
@@ -40,9 +44,14 @@ export interface MemoryPatch {
   metrics?: CoachMetric[];
 }
 
-/** Load → merge the patch → save → return the merged memory. */
-export async function remember(patch: MemoryPatch): Promise<CoachMemory> {
-  const m = await loadMemory();
+/** Load → merge the patch → save. */
+export async function remember(patch: MemoryPatch): Promise<void> {
+  await persistTellingOnce("what your coach remembers", async () => {
+    await writeJsonOrThrow(MEMORY_PATH, merge(await readMemory(), patch));
+  });
+}
+
+function merge(m: CoachMemory, patch: MemoryPatch): CoachMemory {
   const seen = new Set(m.notes.map((n) => n.toLowerCase()));
   for (const raw of patch.notes ?? []) {
     const note = raw.trim().slice(0, 160);
@@ -55,11 +64,6 @@ export async function remember(patch: MemoryPatch): Promise<CoachMemory> {
   if (patch.summary?.trim()) m.summary = patch.summary.trim().slice(0, 600);
   if (patch.events?.length) m.events = [...patch.events, ...m.events].slice(0, MAX_EVENTS);
   if (patch.metrics?.length) m.metrics = [...patch.metrics, ...m.metrics].slice(0, MAX_METRICS);
-  try {
-    await writeJsonOrThrow(MEMORY_PATH, m);
-  } catch (err) {
-    reportSaveFailure("what your coach remembers", err);
-  }
   return m;
 }
 

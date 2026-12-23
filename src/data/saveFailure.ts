@@ -27,6 +27,24 @@ export function reportSaveFailure(what: string, err: unknown): void {
   );
 }
 
+const failing = new Set<string>();
+
+/**
+ * `persist` for something saved again and again in the background: the person
+ * is told the first time it fails, and not again until a save of it worked.
+ */
+export async function persistTellingOnce(what: string, write: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await write();
+    failing.delete(what);
+    return true;
+  } catch (err) {
+    if (!failing.has(what)) reportSaveFailure(what, err);
+    failing.add(what);
+    return false;
+  }
+}
+
 /** Await a write; on failure report it and resolve anyway, so the caller's flow goes on. */
 export async function persist(what: string, write: Promise<unknown>): Promise<boolean> {
   try {

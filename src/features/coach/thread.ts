@@ -6,7 +6,8 @@
  */
 
 import type { ChatMessage } from "../../bridge/ai";
-import { readJson, writeJson } from "../../bridge/vfs";
+import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
+import { persistTellingOnce } from "../../data/saveFailure";
 import type { CoachChatItem, CoachProposal } from "./model";
 
 export const CHAT_PATH = "coach-chat.json";
@@ -34,22 +35,45 @@ export function markAnswered(items: CoachChatItem[]): CoachChatItem[] {
   return items.map((m, i) => (i === items.length - 1 && m.proposal && !m.answered ? { ...m, answered: true } : m));
 }
 
-async function loadLocal(): Promise<CoachChatItem[]> {
-  const raw = await readJson<CoachChatItem[]>(CHAT_PATH, []).catch(() => []);
+async function readThread(): Promise<CoachChatItem[]> {
+  const raw = await readJsonToEdit<CoachChatItem[]>(CHAT_PATH);
   return Array.isArray(raw) ? raw : [];
-}
-
-/** Persist the conversation, trimmed to the most recent MAX_STORED items. */
-export async function saveCoachHistory(items: CoachChatItem[]): Promise<void> {
-  await writeJson(CHAT_PATH, items.slice(-MAX_STORED)).catch(() => {});
 }
 
 /** The conversation, oldest first. Never throws. */
 export async function loadCoachHistory(): Promise<CoachChatItem[]> {
-  return loadLocal();
+  return readThread().catch(() => []);
 }
 
-/** Record one turn: the whole conversation, to the file. */
-export async function recordCoachTurn(items: CoachChatItem[]): Promise<void> {
-  await saveCoachHistory(items);
+/**
+ * Change the conversation on file, as it is right now, trimmed to the most
+ * recent MAX_STORED items. A file that is there but cannot be read is never
+ * written over; the person is told once that the chat is not being saved.
+ */
+export async function editCoachHistory(edit: (items: CoachChatItem[]) => CoachChatItem[]): Promise<void> {
+  await persistTellingOnce("your coach chat", async () => {
+    const items = await readThread();
+    const next = edit(items);
+    if (next !== items) await writeJsonOrThrow(CHAT_PATH, next.slice(-MAX_STORED));
+  });
+}
+
+/**
+ * The turn waiting for the coach's answer, if there is one. It outlives the
+ * Coach tab: someone who leaves and comes back finds it still running, then
+ * its answer in the file. Resolves to what went wrong, or null.
+ */
+let inFlight: Promise<string | null> | null = null;
+
+export function coachTurnInFlight(): Promise<string | null> | null {
+  return inFlight;
+}
+
+export async function runCoachTurn(turn: Promise<string | null>): Promise<string | null> {
+  inFlight = turn;
+  try {
+    return await turn;
+  } finally {
+    if (inFlight === turn) inFlight = null;
+  }
 }

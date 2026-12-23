@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+/**
+ * The Coach tab and the check-ins, driven through the real screens (bug hunt
+ * D8 F9, F11, F26, F29): red-flag words stop before anything is sent, a
+ * check-in's change waits for a yes, a question outlives the tab it was asked
+ * in, and an AI error never becomes something the coach said.
+ */
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
+import type { Plan, Profile } from "../types";
+import { DEFAULT_GOALS } from "../types";
+import { EMPTY_MEMORY, type CoachContext } from "../features/coach/model";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const complete = vi.fn();
+const files: Record<string, string> = {};
+
+vi.mock("../bridge/ai", async (orig) => ({
+  ...(await orig<typeof import("../bridge/ai")>()),
+  complete: (...a: unknown[]) => complete(...a),
+  isAiAvailable: () => true,
+}));
+vi.mock("../bridge/vfs", () => ({
+  readJson: async (p: string, d: unknown) => (files[p] ? JSON.parse(files[p]!) : d),
+  readJsonToEdit: async (p: string) => (files[p] ? JSON.parse(files[p]!) : null),
+  writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
+  writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
+  vfs: { rm: async (p: string) => void delete files[p] },
+}));
+
+let profile: Profile;
+const plans: Plan[] = [];
+vi.mock("../data/repository", () => ({
+  getRepository: async () => ({
+    getProfile: async () => profile,
+    getPlan: async () => plans.at(-1) ?? PLAN,
+    saveProfile: async (p: Profile) => void (profile = p),
+    savePlan: async (p: Plan) => void plans.push(p),
+    saveGoals: async () => {},
+    getGoals: async () => DEFAULT_GOALS,
+    listDiary: async () => [],
+    listWater: async () => [],
+    listSleep: async () => [],
+    listSymptoms: async () => [],
+    listWeights: async () => [],
+  }),
+}));
+
+const PLAN = {
+  id: "p",
+  mode: "get_fit",
+  durationWeeks: 4,
+  startDate: "2026-10-01",
+  endDate: "2026-10-28",
+  goals: [],
+  safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [], activityLevel: "active" },
+  liability: { acknowledged: true, acceptedAt: "2026-10-01T00:00:00Z" },
+  createdAt: "2026-10-01T00:00:00Z",
+  program: {
+    workouts: [
+      {
+        id: "pw",
+        group: 2,
+        workout: {
+          id: "w",
+          name: "Leg Day",
+          exercises: [{ id: "e", name: "Squat", sets: [{ reps: 10, durationSec: null, restSec: 60 }] }],
+          origin: "built-in",
+        },
+      },
+    ],
+    benchmarks: [
+      { id: "b", exerciseKey: "squat", name: "Squat", metric: "reps", baseline: 8, target: 20, unit: "reps", history: [] },
+    ],
+    analysisCursor: 0,
+  },
+} as unknown as Plan;
+
+vi.mock("../features/coach/context", async (orig) => ({
+  ...(await orig<typeof import("../features/coach/context")>()),
+  buildCoachContext: async (): Promise<CoachContext> => ({
+    plan: PLAN,
+    profile,
+    goals: DEFAULT_GOALS,
+    memory: EMPTY_MEMORY,
+    rendered: "Program exercises (use these exact keys): squat.",
+  }),
+}));
+
+const ADJUST = '<adjust>{ "summary": "Lighter squats", "changes": [ { "op": "setReps", "exerciseKey": "squat", "reps": 8 } ] }</adjust>';
+
+let container: HTMLDivElement;
+let root: Root;
+let collection: typeof import("../features/healthConsent");
+
+beforeEach(async () => {
+  vi.resetModules();
+  Element.prototype.scrollIntoView = () => {};
+  complete.mockReset();
+  for (const k of Object.keys(files)) delete files[k];
+  plans.length = 0;
+  profile = {
+    sex: "female", age: 34, heightCm: 168, weightKg: 70, activityLevel: "moderate",
+    direction: "maintain", units: "metric",
+  };
+  // The coach is reachable only once the person agreed to keep health data.
+  files["health-consent.json"] = JSON.stringify({ acceptedAt: "2026-09-01T09:00:00.000Z", version: 1 });
+  collection = await import("../features/healthConsent");
+  expect(await collection.loadHealthConsent()).toBe(true);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+async function settle() {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+async function render(el: ReactElement) {
+  act(() => root.render(el));
+  await settle();
+}
+
+/** Answer the request that is out, after the person withdraws, or not. */
+function pending(): { answer: (s: string) => Promise<void> } {
+  let resolve!: (s: string) => void;
+  complete.mockImplementation(() => new Promise<string>((r) => (resolve = r)));
+  return {
+    answer: async (s: string) => {
+      await act(async () => resolve(s));
+      await settle();
+    },
+  };
+}
+
+const type = (el: Element, value: string) =>
+  act(() => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+async function tap(label: string) {
+  const b = button(label);
+  expect(b, `a "${label}" button`).toBeTruthy();
+  act(() => b!.click());
+  await settle();
+}
+const draft = () => container.querySelector<HTMLTextAreaElement>("[placeholder='Message your coach']")!;
+const said = (role: string) => [...container.querySelectorAll(`.coach-msg.${role}:not(.typing)`)].map((m) => m.textContent);
+const chat = () => JSON.parse(files["coach-chat.json"] ?? "[]") as { role: string; content: string }[];
+
+async function openCoach(onPlanChange: (p: Plan) => void = () => {}, initialPrompt?: string) {
+  const { CoachScreen } = await import("./CoachScreen");
+  await render(<CoachScreen onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
+}
+const leave = () => render(<div />);
+
+describe("red-flag words (F9)", () => {
+  it("nothing is sent until the notice is read, and the words are kept", async () => {
+    complete.mockResolvedValue("Please see a doctor.");
+    await openCoach();
+    type(draft(), "I'm having chest pain during my workout");
+    await tap("Send");
+    expect(complete).not.toHaveBeenCalled();
+    expect(files["coach-chat.json"]).toBeUndefined();
+    expect(container.querySelector("[role='alert']")?.textContent).toMatch(/Stop and get help first/);
+
+    await tap("Go back");
+    expect(container.querySelector("[role='alert']")).toBeNull();
+    expect(draft().value).toBe("I'm having chest pain during my workout");
+
+    await tap("Send");
+    await tap("Send it to the coach");
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(said("user")).toEqual(["I'm having chest pain during my workout"]);
+    expect(draft().value).toBe("");
+  });
+
+  it("a question brought from the Plan tab stops too", async () => {
+    await openCoach(undefined, "I can’t breathe after the run");
+    expect(complete).not.toHaveBeenCalled();
+    expect(draft().value).toBe("I can’t breathe after the run");
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+  });
+
+  it("ordinary words go straight to the coach", async () => {
+    complete.mockResolvedValue("Sure.");
+    await openCoach();
+    type(draft(), "What should my heart rate be on chest day?");
+    await tap("Send");
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("a check-in stops before its answers are sent", async () => {
+    const { CoachCheckinForm } = await import("../components/CoachCheckinForm");
+    const onSubmit = vi.fn();
+    await render(
+      <CoachCheckinForm
+        questions={[{ id: "w_pain", text: "Any aches?", kind: "text" }]}
+        busy={false}
+        onSubmit={onSubmit}
+        onSkip={() => {}}
+      />,
+    );
+    const box = container.querySelector("textarea")!;
+    type(box, "felt dizzy at the end");
+    await tap("Send to coach");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector("textarea")!.value).toBe("felt dizzy at the end");
+    await tap("Send it to the coach");
+    expect(onSubmit).toHaveBeenCalledWith([{ id: "w_pain", question: "Any aches?", value: "felt dizzy at the end" }]);
+  });
+});
+
+describe("leaving the tab while the coach is answering (F26)", () => {
+  it("the question and its answer are there on the way back", async () => {
+    const out = pending();
+    await openCoach();
+    type(draft(), "How am I doing?");
+    await tap("Send");
+    await leave();
+    await openCoach();
+    expect(said("user")).toEqual(["How am I doing?"]);
+    expect(container.querySelector(".typing")).toBeTruthy();
+    expect(button("Try again")).toBeUndefined();
+
+    await out.answer("Two workouts this week.");
+    expect(said("assistant")).toEqual(["Two workouts this week."]);
+    expect(chat().map((m) => m.content)).toEqual(["How am I doing?", "Two workouts this week."]);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the answer and the plan change when nobody comes back before it", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      { role: "assistant", content: "Ease off?", proposal: { question: "Ease off?", type: "single", options: [{ label: "Yes" }] } },
+    ]);
+    const out = pending();
+    const onPlanChange = vi.fn();
+    await openCoach(onPlanChange);
+    await tap("Yes");
+    await tap("Send to coach");
+    await leave();
+    await out.answer(`Done. ${ADJUST}`);
+    expect(onPlanChange).toHaveBeenCalledTimes(1);
+    expect(chat()).toHaveLength(3);
+    expect(chat()[0]).toMatchObject({ answered: true });
+  });
+
+  it("a question whose answer never came can be asked again", async () => {
+    files["coach-chat.json"] = JSON.stringify([{ role: "user", content: "How am I doing?" }]);
+    complete.mockResolvedValue("Well.");
+    await openCoach();
+    await tap("Try again");
+    expect(chat().map((m) => m.content)).toEqual(["How am I doing?", "Well."]);
+  });
+});
+
+describe("an AI error (F29)", () => {
+  it("is shown beside the conversation, never saved or sent, and can be tried again", async () => {
+    complete.mockRejectedValueOnce(new Error("rate limit"));
+    await openCoach();
+    type(draft(), "How am I doing?");
+    await tap("Send");
+    expect(said("assistant")).toEqual([]);
+    expect(container.textContent).toMatch(/Too many AI requests/);
+    expect(chat()).toEqual([{ role: "user", content: "How am I doing?" }]);
+
+    complete.mockResolvedValueOnce("Well.");
+    await tap("Try again");
+    const { messages } = complete.mock.calls[1]![0] as { messages: unknown[] };
+    expect(messages).toEqual([{ role: "user", content: "How am I doing?" }]);
+    expect(said("assistant")).toEqual(["Well."]);
+    expect(container.textContent).not.toMatch(/Too many AI requests/);
+    expect(chat()).toHaveLength(2);
+  });
+
+  it("trying again after an answer to a proposal can still apply the change", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      { role: "assistant", content: "Ease off?", proposal: { question: "Ease off?", type: "single", options: [{ label: "Yes" }] } },
+    ]);
+    complete.mockRejectedValueOnce(new Error("network"));
+    const onPlanChange = vi.fn();
+    await openCoach(onPlanChange);
+    await tap("Yes");
+    await tap("Send to coach");
+    complete.mockResolvedValueOnce(`Done. ${ADJUST}`);
+    await tap("Try again");
+    expect(onPlanChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a check-in that calls for a change (F11)", () => {
+  async function checkin(onPlanChange: (p: Plan) => void) {
+    complete.mockImplementation(async (req: { system: string }) =>
+      req.system.includes("check-in questions")
+        ? '["w_difficulty","w_pain"]'
+        : JSON.stringify({
+            reply: "That was a tough one.",
+            notes: [],
+            summary: "",
+            adjustment: { summary: "Lighter squats", changes: [{ op: "setReps", exerciseKey: "squat", reps: 8 }] },
+          }),
+    );
+    const { CoachReflect } = await import("./CoachReflect");
+    const session = { id: "s", date: "2026-10-05", planned: [], actual: [], reprompts: [], completedAt: "2026-10-05T10:00:00Z" };
+    await render(<CoachReflect session={session as never} onDone={() => {}} onPlanChange={onPlanChange} />);
+    await tap("5");
+    await tap("Send to coach");
+  }
+
+  it("asks, and changes nothing until Apply", async () => {
+    const onPlanChange = vi.fn();
+    await checkin(onPlanChange);
+    expect(container.textContent).toMatch(/Lighter squats/);
+    expect(container.textContent).not.toMatch(/Plan updated/);
+    expect(plans).toEqual([]);
+
+    await tap("Apply");
+    expect(plans.at(-1)!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
+    expect(onPlanChange).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toMatch(/Plan updated: Lighter squats/);
+    expect(button("Done")).toBeTruthy();
+  });
+
+  it("Leave it leaves it", async () => {
+    const onPlanChange = vi.fn();
+    await checkin(onPlanChange);
+    await tap("Leave it");
+    expect(plans).toEqual([]);
+    expect(onPlanChange).not.toHaveBeenCalled();
+    expect(button("Apply")).toBeUndefined();
+    expect(button("Done")).toBeTruthy();
+  });
+});

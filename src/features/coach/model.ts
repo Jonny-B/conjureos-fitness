@@ -7,6 +7,7 @@
  */
 
 import type { Goals, Plan, Profile } from "../../types";
+import type { PlanAdjustment } from "../plan/analyze";
 
 // ── Memory ───────────────────────────────────────────────────────────
 
@@ -135,7 +136,16 @@ export interface CoachChatItem {
   answered?: boolean;
 }
 
-/** Result of an evaluation or chat turn that may have touched the plan. */
+/** A small program change a check-in suggests. Nothing is applied until the
+ *  person says so (`applyCheckinChange` in coach.ts). */
+export interface CheckinChange {
+  summary: string;
+  adjustment: PlanAdjustment;
+  /** The plan it was worked out from. */
+  plan: Plan;
+}
+
+/** Result of an evaluation or chat turn. */
 export interface CoachOutcome {
   reply: string;
   /** Set when a validated plan adjustment was applied and persisted. */
@@ -143,4 +153,6 @@ export interface CoachOutcome {
   /** Set when the coach wants a change but is ASKING first — the UI renders it
    *  as choice chips + free text; the answer comes back as the next turn. */
   proposal?: CoachProposal;
+  /** Set when a check-in's answers call for a small change: offered, not applied. */
+  change?: CheckinChange;
 }

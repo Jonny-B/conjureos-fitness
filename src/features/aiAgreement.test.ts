@@ -35,6 +35,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 }));
 vi.mock("../bridge/vfs", () => ({
   readJson: async (p: string, d: unknown) => (files[p] ? JSON.parse(files[p]!) : d),
+  readJsonToEdit: async (p: string) => (files[p] ? JSON.parse(files[p]!) : null),
   writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   vfs: { rm: async (p: string) => void delete files[p] },

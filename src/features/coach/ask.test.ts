@@ -153,16 +153,6 @@ describe("askCoach", () => {
     expect(await askCoach("   ")).toBe("");
     expect(complete).not.toHaveBeenCalled();
   });
-
-  it("round-trips history and caps what it stores", async () => {
-    const { loadAskHistory, saveAskHistory } = await import("./ask");
-    expect(await loadAskHistory()).toEqual([]);
-    const many = Array.from({ length: 50 }, (_, i) => ({ role: "user" as const, content: `q${i}` }));
-    await saveAskHistory(many);
-    const back = await loadAskHistory();
-    expect(back).toHaveLength(40);
-    expect(back[39]!.content).toBe("q49");
-  });
 });
 
 describe("food questions require the AI agreement", () => {

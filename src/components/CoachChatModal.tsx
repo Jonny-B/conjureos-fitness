@@ -11,7 +11,8 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { askCoach, loadAskHistory, saveAskHistory } from "../features/coach/ask";
+import { askCoach } from "../features/coach/ask";
+import { editCoachHistory, loadCoachHistory } from "../features/coach/thread";
 import { healthConsentGeneration, stillCollecting } from "../features/healthConsent";
 import type { CoachChatItem } from "../features/coach/model";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -42,7 +43,8 @@ export function CoachChatModal({
     // The agreement to keep health data this question is asked under. An
     // answer that lands after it is withdrawn is not kept (conjureos-fitness#96).
     const collecting = healthConsentGeneration();
-    const withUser: CoachChatItem[] = [...base, { role: "user", content: question }];
+    const asked: CoachChatItem = { role: "user", content: question };
+    const withUser: CoachChatItem[] = [...base, asked];
     setItems(withUser);
     try {
       const reply = await askCoach(question, base);
@@ -51,9 +53,9 @@ export function CoachChatModal({
         setItems(base);
         return;
       }
-      const withReply: CoachChatItem[] = [...withUser, { role: "assistant", content: reply }];
-      setItems(withReply);
-      await saveAskHistory(withReply);
+      const answer: CoachChatItem = { role: "assistant", content: reply };
+      setItems([...withUser, answer]);
+      await editCoachHistory((items) => [...items, asked, answer]);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -63,7 +65,7 @@ export function CoachChatModal({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const history = await loadAskHistory();
+      const history = await loadCoachHistory();
       if (!alive) return;
       setItems(history);
       const q = initialQuestion?.trim();

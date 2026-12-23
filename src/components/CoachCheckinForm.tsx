@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { CoachAnswer, CoachQuestion } from "../features/coach/model";
+import { detectStopSymptom } from "../features/safety/symptomKeywords";
+import { StopNotice } from "./StopNotice";
 
 /**
  * The shared check-in form — renders the coach's picked questions (1–5 scale
  * chips or a text box) and collects CoachAnswers. Used by both the post-workout
  * reflect step and the end-of-day check-in sheet; every question is optional so
- * "Send" always works (unanswered questions are simply omitted).
+ * "Send" always works (unanswered questions are simply omitted). Red-flag
+ * symptoms in what they typed stop here first, before anything is sent.
  */
 export function CoachCheckinForm({
   questions,
@@ -22,6 +25,7 @@ export function CoachCheckinForm({
 }) {
   const [scales, setScales] = useState<Record<string, number>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
+  const [stopped, setStopped] = useState(false);
 
   const collect = (): CoachAnswer[] => {
     const answers: CoachAnswer[] = [];
@@ -41,6 +45,12 @@ export function CoachCheckinForm({
   const answered = questions.some((q) =>
     q.kind === "scale" ? scales[q.id] != null : Boolean(texts[q.id]?.trim()),
   );
+
+  const submit = () => {
+    const answers = collect();
+    if (detectStopSymptom(answers.filter((a) => a.scale == null).map((a) => a.value).join("\n"))) setStopped(true);
+    else onSubmit(answers);
+  };
 
   return (
     <div className="checkin-form">
@@ -75,14 +85,24 @@ export function CoachCheckinForm({
         </div>
       ))}
 
-      <div className="wizard-nav">
-        <button className="btn" onClick={onSkip} disabled={busy}>
-          Skip
-        </button>
-        <button className="btn primary" onClick={() => onSubmit(collect())} disabled={busy || !answered}>
-          {busy ? "Sending…" : submitLabel}
-        </button>
-      </div>
+      {stopped ? (
+        <StopNotice
+          onBack={() => setStopped(false)}
+          onContinue={() => {
+            setStopped(false);
+            onSubmit(collect());
+          }}
+        />
+      ) : (
+        <div className="wizard-nav">
+          <button className="btn" onClick={onSkip} disabled={busy}>
+            Skip
+          </button>
+          <button className="btn primary" onClick={submit} disabled={busy || !answered}>
+            {busy ? "Sending…" : submitLabel}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

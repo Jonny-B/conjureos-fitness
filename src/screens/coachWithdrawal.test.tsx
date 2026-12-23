@@ -28,6 +28,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 }));
 vi.mock("../bridge/vfs", () => ({
   readJson: async (p: string, d: unknown) => (files[p] ? JSON.parse(files[p]!) : d),
+  readJsonToEdit: async (p: string) => (files[p] ? JSON.parse(files[p]!) : null),
   writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   vfs: { rm: async (p: string) => void delete files[p] },
@@ -38,6 +39,7 @@ const plans: Plan[] = [];
 vi.mock("../data/repository", () => ({
   getRepository: async () => ({
     getProfile: async () => profile,
+    getPlan: async () => plans.at(-1) ?? PLAN,
     saveProfile: async (p: Profile) => void (profile = p),
     savePlan: async (p: Plan) => void plans.push(p),
     saveGoals: async () => {},
@@ -168,7 +170,8 @@ describe("CoachScreen", () => {
 
     await withdraw();
     await out.answer(`Done. ${REMEMBER}`);
-    expect(files["coach-chat.json"]).toBeUndefined();
+    // The question was saved when it was sent; it goes too.
+    expect(JSON.parse(files["coach-chat.json"]!)).toEqual([]);
     expect(files["coach.json"]).toBeUndefined();
     expect(onPlanChange).not.toHaveBeenCalled();
   });

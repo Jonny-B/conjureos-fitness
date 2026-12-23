@@ -15,18 +15,11 @@
 import { aiErrorMessage, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { completeUnderAgreement, isAiNotAgreed } from "../aiGate";
 import { healthConsentGeneration } from "../healthConsent";
-import { readJson, writeJson } from "../../bridge/vfs";
 import { getRepository } from "../../data/repository";
 import { daySnapshot, recentSnapshots, renderDayForPrompt, renderRecentForPrompt } from "../dataApi";
 import { hasAiJournalConsent } from "../aiConsent";
 import { fmtWeight } from "../units";
 import type { CoachChatItem } from "./model";
-
-const CHAT_PATH = "coach-chat.json";
-
-/** Turns kept on disk. Old turns fall off the top; the cap keeps the doc small
- *  enough to stay cheap to read on every home render. */
-const MAX_STORED = 40;
 
 /** Turns sent as context on a new question. Enough for follow-ups ("what about
  *  the green ones?") without paying for the whole history every time. */
@@ -148,17 +141,6 @@ async function askContext(): Promise<string> {
  */
 export async function coachNeedsConsent(): Promise<boolean> {
   return !(await hasAiJournalConsent());
-}
-
-/** Read the stored conversation, oldest first. Never throws. */
-export async function loadAskHistory(): Promise<CoachChatItem[]> {
-  const raw = await readJson<CoachChatItem[]>(CHAT_PATH, []).catch(() => []);
-  return Array.isArray(raw) ? raw : [];
-}
-
-/** Persist the conversation, trimmed to the most recent MAX_STORED turns. */
-export async function saveAskHistory(items: CoachChatItem[]): Promise<void> {
-  await writeJson(CHAT_PATH, items.slice(-MAX_STORED)).catch(() => {});
 }
 
 /**
