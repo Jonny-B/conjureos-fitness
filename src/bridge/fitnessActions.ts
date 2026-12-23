@@ -276,7 +276,7 @@ async function trainingSummary(raw?: unknown): Promise<TrainingSummary> {
     km += s.cardio?.distanceKm ?? 0;
   }
   const weekStart = days[0]!;
-  const goal = plan?.weeklyExerciseDays ?? 0;
+  const goal = plan?.weeklyExerciseDays ?? plan?.daysPerWeek ?? 0;
   const when = weekStart === weekToDate(todayISO())[0] ? "This week" : `The week of ${weekStart}`;
   const active = goal > 0 ? `${activeDates.length} of ${goal} active days` : plural(activeDates.length, "active day");
   const value = week.length

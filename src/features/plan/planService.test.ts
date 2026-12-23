@@ -160,6 +160,26 @@ describe("modifyPlanInPlace", () => {
     expect(res.plan.program?.currentGroup).toBe(1);
   });
 
+  it("saves a new injury, and the workouts checked against it", async () => {
+    const press = { id: "e1", name: "Shoulder Press", sets: [{ reps: 8, durationSec: null, restSec: 60 }] };
+    const now: Plan = {
+      ...both,
+      program: { ...workoutProgram, workouts: [{ id: "t1", group: 2, workout: { id: "w2", name: "Upper", exercises: [press] } }] },
+    };
+    await modifyPlanInPlace(
+      now,
+      cur,
+      { safety: { ...now.safety, injuries: ["shoulder"] } },
+      { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } },
+    );
+    const saved = (await (await getRepository()).getPlan())!;
+    expect(saved.id).toBe(now.id);
+    expect(saved.safety.injuries).toEqual(["shoulder"]);
+    expect(saved.program!.workouts[0]!.workout.exercises.map((e) => e.name)).toEqual(["Bodyweight Squats"]);
+    // Push-ups are out as well, so what they measured is not chased any more.
+    expect(saved.program!.benchmarks.map((b) => b.name)).not.toContain("Push-ups");
+  });
+
   it("leaves the calorie target null for a workouts-only plan", async () => {
     const getFit: Plan = { ...both, mode: "get_fit", targets: { dailyCalories: null } };
     const res = await modifyPlanInPlace(

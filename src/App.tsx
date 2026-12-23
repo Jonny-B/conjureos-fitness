@@ -23,6 +23,7 @@ import {
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
+  type PlanEdit,
   type WizardBody,
 } from "./features/plan/planService";
 import { DiaryScreen } from "./screens/DiaryScreen";
@@ -306,7 +307,7 @@ export function App() {
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: { endDate?: string; durationWeeks?: number }) => {
+    async (body: WizardBody, patch: PlanEdit) => {
       if (!plan) return;
       const res = await modifyPlanInPlace(plan, body, patch, {
         currentProfile: profile,

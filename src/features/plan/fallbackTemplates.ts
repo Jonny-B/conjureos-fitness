@@ -3,13 +3,14 @@
  * one per real mode. Used when AI generation fails validation twice (or the
  * estimator is unreachable). Every template is intensity-capped, above the
  * kcal floor, and equipment-free, so it can never trip the validator. The
- * logging-only mode doesn't need a template — it's just the diary — but we
- * return a minimal food-logging plan for it so the shape is always valid.
+ * logging-only mode prescribes nothing, so its template is only what this app
+ * can still do for someone it gives no workouts to.
  */
 
 import type { Exercise, ExerciseSet, ExperienceLevel, PlanMode, WorkoutProgram } from "../../types";
 import type { GeneratedPlan, PlanInput } from "./model";
 import { modeHasWorkouts, modeTracksFood } from "./model";
+import { NUTRITION_ENABLED } from "../flags";
 import { isExerciseExcluded } from "../safety/injuryExclusions";
 import { newId } from "../../data/id";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
@@ -47,14 +48,23 @@ const TEMPLATES: Record<PlanMode, GeneratedPlan> = {
       { label: "A brisk 20-minute walk", kind: "workout", detail: "walking" },
     ],
   },
-  logging_only: {
-    summary: "Just tracking for now: log your food and weight, no plan pressure.",
-    dailyCalorieTarget: SAFE_KCAL,
-    goals: [
-      { label: "Log everything you eat", kind: "nutrition" },
-      { label: "A weekly weigh-in", kind: "habit" },
-    ],
-  },
+  logging_only: NUTRITION_ENABLED
+    ? {
+        summary: "Just tracking for now: log your food and weight, no plan pressure.",
+        dailyCalorieTarget: SAFE_KCAL,
+        goals: [
+          { label: "Log everything you eat", kind: "nutrition" },
+          { label: "A weekly weigh-in", kind: "habit" },
+        ],
+      }
+    : {
+        summary: "No workouts for now: weigh in, and tell your coach how your days go.",
+        dailyCalorieTarget: null,
+        goals: [
+          { label: "A weekly weigh-in", kind: "habit" },
+          { label: "Check in with your coach in the evening", kind: "habit" },
+        ],
+      },
 };
 
 type FallbackSeed = { name: string; sets: ExerciseSet[]; notes?: string };
@@ -188,7 +198,9 @@ export function fallbackPlan(mode: PlanMode, input?: PlanInput): GeneratedPlan {
     (g) => g.kind !== "workout" || !isExerciseExcluded(`${g.label} ${g.detail ?? ""}`, injuries),
   );
   if (goals.length === 0) {
-    goals = [{ label: "Log everything you eat", kind: "nutrition" }];
+    goals = NUTRITION_ENABLED
+      ? [{ label: "Log everything you eat", kind: "nutrition" }]
+      : [{ label: "A weekly weigh-in", kind: "habit" }];
   }
   const program = fallbackProgram(mode, injuries, input?.experienceLevel);
   return {

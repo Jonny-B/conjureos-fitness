@@ -20,6 +20,7 @@ import type {
   PlanGoal,
   PlanTargets,
   Profile,
+  SafetyIntake,
   WorkoutProgram,
   WorkoutSession,
 } from "../../types";
@@ -39,6 +40,7 @@ import {
 } from "./analyze";
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
+import { refitPlan } from "./refit";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
@@ -61,7 +63,7 @@ export interface WizardBody {
 }
 
 /** Coarse age bands → a representative age for Mifflin-based recompute later. */
-const AGE_FOR_BAND: Record<AgeBand, number> = {
+export const AGE_FOR_BAND: Record<AgeBand, number> = {
   under_18: 16,
   "18_39": 28,
   "40_59": 50,
@@ -188,12 +190,17 @@ export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<
   return next;
 }
 
-/** The plan fields an edit may change. Deliberately excludes `program` and
- *  `id`, so patching can never drop group progress or benchmark history. */
+/** The plan fields an edit may change, never its `id`. `program` comes only
+ *  from `refitPlan`, which keeps group progress and what still fits. */
 export interface PlanPatch {
   mode?: Plan["mode"];
   /** Weekly exercise-days target; 0 clears it (see Plan.weeklyExerciseDays). */
   weeklyExerciseDays?: number;
+  /** Workout days a week a training plan is for (see Plan.daysPerWeek). */
+  daysPerWeek?: number;
+  /** The safety answers as they are now. The plan is checked against them. */
+  safety?: SafetyIntake;
+  program?: WorkoutProgram;
   goals?: PlanGoal[];
   targets?: PlanTargets;
   startDate?: string;
@@ -259,6 +266,8 @@ const normGoal = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
  * (archive + regenerate workouts). Everything else (end date, calories/macros,
  * goal weight, activity, experience, days/week, equipment) is a tune of the
  * same plan → modify in place, keeping the plan id + program/group progress.
+ * Safety answers that start or end the no-workouts gate change the mode;
+ * injuries modify in place and `refitPlan` replaces what they rule out.
  *
  * Legacy plans created before `goalText` was persisted can't be diffed on text,
  * so for those only mode/start-date fork a new plan (a freshly typed goal won't
@@ -271,11 +280,15 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
   return "modify";
 }
 
+/** What an in-place edit from the wizard may change. */
+export type PlanEdit = Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "daysPerWeek" | "safety">;
+
 /**
  * Modify the active plan in place from an edit that didn't change its identity.
  * Keeps the plan id, the workout program (group progress, benchmark history,
- * every `completedAt`), and the plan goals — but re-merges body stats into the
- * profile and RECOMPUTES the daily calorie target from that updated profile.
+ * every `completedAt`), and the plan goals, except what the safety answers now
+ * rule out (`refitPlan`) — but re-merges body stats into the profile and
+ * RECOMPUTES the daily calorie target from that updated profile.
  *
  * The recompute is the fix for the old cog behaviour, where editing goal weight
  * only moved `profile.direction` and never touched the calorie target, so the
@@ -285,7 +298,7 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
 export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
-  patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number },
+  patch: PlanEdit,
   ctx: { currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
   const profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, body);
@@ -296,11 +309,10 @@ export async function modifyPlanInPlace(
     ? goalsToTargets(recommendGoals(profile))
     : plan.targets ?? { dailyCalories: null };
 
-  // Patch intentionally omits program / goals / mode → updatePlan's spread
-  // preserves them, so group progress and benchmark history survive untouched.
+  const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch },
+    { targets, ...patch, ...fitted },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };

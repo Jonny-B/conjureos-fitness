@@ -216,6 +216,11 @@ describe("trainingSummary", () => {
     });
   });
 
+  it("answers a training plan's workout days a week", async () => {
+    db.plan = planWith([], { daysPerWeek: 4 });
+    expect(await call("trainingSummary")).toMatchObject({ weeklyGoalDays: 4 });
+  });
+
   it("reports no goal and no plan honestly", async () => {
     const r = await call("trainingSummary");
     expect(r).toMatchObject({ workouts: 0, weeklyGoalDays: 0, hasPlan: false, distanceKm: 0 });

@@ -2801,6 +2801,9 @@ button.home-card:hover {
   line-height: 1.5;
   margin: 0;
 }
+.plan-changes {
+  padding-left: 20px;
+}
 .plan-goal-list {
   list-style: none;
   margin: 0;
