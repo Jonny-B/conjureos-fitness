@@ -137,6 +137,8 @@ describe("a plan made without workouts", () => {
     expect(plan.mode).toBe("get_fit");
     expect(plan.program!.workouts.length).toBeGreaterThan(0);
     expect(plan.daysPerWeek).toBe(4);
+    // They have just seen the safety answers: the Plan tab does not ask about them.
+    expect(plan.safetyAsked).toBe(true);
     // The old plan's "days I move" goal belongs to a plan without workouts.
     expect(plan.weeklyExerciseDays).toBeUndefined();
   });

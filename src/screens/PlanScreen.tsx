@@ -29,6 +29,7 @@ import { fmtWeight, liftToKg, weightToDisplay, weightToKg, weightUnit } from "..
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
 import { RuledOutCard } from "../components/RuledOutCard";
+import { StillTrueCard } from "../components/StillTrueCard";
 import { pickWeightKg } from "../components/WeightCard";
 import { CheckIcon, PlayIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -57,6 +58,7 @@ export function PlanScreen({
   onRun,
   onAskCoach,
   onEditPlan,
+  onRebuildPlan,
   onEditWorkouts,
   onStartPlan,
   nonce = 0,
@@ -71,6 +73,8 @@ export function PlanScreen({
   onAskCoach: (question: string) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
+  /** Edit plan, opened on this one's answers. */
+  onRebuildPlan: (plan: Plan) => void;
   /** Edit just the workouts/sets — opens the program editor. */
   onEditWorkouts: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
@@ -86,6 +90,7 @@ export function PlanScreen({
 
   return (
     <div className="plan-screen">
+      {plan && <StillTrueCard plan={plan} onPlanChange={onPlanChange} onRebuild={onRebuildPlan} />}
       {plan && ruledOut && (
         <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />
       )}

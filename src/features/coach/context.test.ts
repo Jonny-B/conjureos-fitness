@@ -50,6 +50,11 @@ describe("safety", () => {
     expect(await told(null, { age: 16 })).toMatch(/under 18/);
   });
 
+  it("is told to ask when the plan and its answers are gone (nit 7)", async () => {
+    expect(await told(null)).toMatch(/no answers from them about injuries, pregnancy or a heart condition\. Ask before/);
+    expect(await told({ ...base, safety: undefined as never })).toMatch(/Ask before/);
+  });
+
   it("says nothing about safety when nothing was declared", async () => {
     expect(await told(base)).not.toMatch(/SAFETY/);
   });

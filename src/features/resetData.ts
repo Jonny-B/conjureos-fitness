@@ -44,7 +44,7 @@ export const HISTORY_ITEMS: { kind: HistoryKind; label: string; desc: string }[]
   {
     kind: "plan",
     label: "Current plan",
-    desc: "Your goal, dates, daily targets and plan notes. Weigh-ins and diary are kept.",
+    desc: "Your goal, dates, daily targets, plan notes and safety answers (injuries, pregnancy, heart condition). Weigh-ins and diary are kept.",
   },
   { kind: "planHistory", label: "Past plans", desc: "Only the archive of previous plans" },
 ];

@@ -185,6 +185,15 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
+/** Save the safety answers of the plan as stored now. */
+export async function saveSafety(seen: Plan, safety: SafetyIntake): Promise<Plan | null> {
+  const plan = await storedPlan(seen);
+  if (plan?.id !== seen.id) return plan;
+  const next: Plan = { ...plan, safety, safetyAsked: true };
+  await persist("your answer", (await getRepository()).savePlan(next));
+  return next;
+}
+
 /** Persist a program edit. (ProgramEditor validates before calling this.) */
 export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<Plan> {
   const next: Plan = { ...plan, program };
@@ -203,6 +212,7 @@ export interface PlanPatch {
   daysPerWeek?: number;
   /** The safety answers as they are now. The plan is checked against them. */
   safety?: SafetyIntake;
+  safetyAsked?: boolean;
   program?: WorkoutProgram;
   goals?: PlanGoal[];
   targets?: PlanTargets;
@@ -211,7 +221,7 @@ export interface PlanPatch {
   durationWeeks?: number;
 }
 
-const PLAN_ARCHIVE_PATH = "plan-archive.json";
+export const PLAN_ARCHIVE_PATH = "plan-archive.json";
 
 /**
  * Archive the outgoing plan so history/insight survives a "start a new plan"
@@ -315,7 +325,7 @@ export async function modifyPlanInPlace(
   const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch, ...fitted },
+    { targets, ...patch, ...fitted, safetyAsked: plan.safetyAsked || patch.safety != null },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };

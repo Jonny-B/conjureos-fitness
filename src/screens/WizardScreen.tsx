@@ -339,6 +339,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     if (!preview) return;
     const plan: Plan = {
       ...preview.plan,
+      safetyAsked: true,
       liability: { acknowledged: true, acceptedAt: new Date().toISOString(), appVersion: APP_VERSION },
       // Asked only when the plan has no workouts. 0 means "not tracking" —
       // store it as absent rather than a zero target.
@@ -429,7 +430,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           <p className="muted small">
             Everything about your body in one place. To build your plan, the AI is told which
             movements your injuries rule out, whether you are 60 or older, and whether the plan is
-            without workouts. The coach is told your safety answers and weight when you talk to it.
+            without workouts. When you talk to the coach or check in, it is told your injuries,
+            your weigh-ins, and whether you are pregnant, have a heart condition or are under 18.
           </p>
 
           <div className="form-grid">

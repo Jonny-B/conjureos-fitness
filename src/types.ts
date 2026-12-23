@@ -620,6 +620,9 @@ export interface Plan {
    *  the diary falls back to stored Goals when this is missing. */
   targets?: PlanTargets;
   safety: SafetyIntake;
+  /** The person has looked at `safety` for this plan. Absent on older plans, whose
+   *  answers a change could drop (plan/droppedAnswers.ts). */
+  safetyAsked?: boolean;
   liability: LiabilityAck;
   /** ISO timestamp the plan was created. */
   createdAt: string;

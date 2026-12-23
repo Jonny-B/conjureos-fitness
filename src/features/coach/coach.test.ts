@@ -228,8 +228,8 @@ describe("plain text (bug hunt D8 L26)", () => {
     complete.mockResolvedValueOnce("## Your week\n**Strong** work: *three* days.\n- Squats up\n* 3 * 10 done");
     const out = await coachChat([{ role: "user", content: "how am I doing" }], ctx);
     expect(out.reply).toBe("Your week\nStrong work: three days.\n• Squats up\n• 3 * 10 done");
-    complete.mockResolvedValueOnce(JSON.stringify({ reply: "**Great** job", notes: [], summary: "", adjustment: null }));
-    expect((await evaluateCheckin("day", [], ctx)).reply).toBe("Great job");
+    complete.mockResolvedValueOnce(JSON.stringify({ reply: "**Great** job\n- rest now", notes: [], summary: "", adjustment: null }));
+    expect((await evaluateCheckin("day", [], ctx)).reply).toBe("Great job\n• rest now");
   });
 });
 

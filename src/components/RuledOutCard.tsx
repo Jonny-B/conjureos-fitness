@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Plan } from "../types";
 import { fitPlanToSafety } from "../features/plan/planService";
 import type { RuledOut } from "../features/plan/refit";
-import { INJURY_REGIONS } from "../features/safety/injuryExclusions";
+import { injuryName } from "../features/safety/injuryExclusions";
 
 /** Says what in the plan the person's injuries rule out and what replaces it, and
  *  waits for their OK: nothing in a plan changes behind their back. */
@@ -19,9 +19,7 @@ export function RuledOutCard({
   onEditPlan?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const injuries = plan.safety.injuries
-    .map((id) => INJURY_REGIONS.find((r) => r.id === id)?.label.toLowerCase() ?? id)
-    .join(", ");
+  const injuries = plan.safety.injuries.map(injuryName).join(", ");
 
   const ok = async () => {
     setBusy(true);

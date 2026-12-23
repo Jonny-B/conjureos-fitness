@@ -175,6 +175,7 @@ describe("modifyPlanInPlace", () => {
     const saved = (await (await getRepository()).getPlan())!;
     expect(saved.id).toBe(now.id);
     expect(saved.safety.injuries).toEqual(["shoulder"]);
+    expect(saved.safetyAsked).toBe(true);
     expect(saved.program!.workouts[0]!.workout.exercises.map((e) => e.name)).toEqual(["Bodyweight Squats"]);
     // Push-ups are out as well, so what they measured is not chased any more.
     expect(saved.program!.benchmarks.map((b) => b.name)).not.toContain("Push-ups");

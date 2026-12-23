@@ -138,7 +138,9 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
-    const o = JSON.parse(extractJson(withoutMarkdown(raw))) as Record<string, unknown>;
+    const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
+      typeof v === "string" ? withoutMarkdown(v) : v,
+    ) as Record<string, unknown>;
     const reply =
       typeof o.reply === "string" && o.reply.trim() ? o.reply.trim() : "Logged — thanks for checking in.";
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];

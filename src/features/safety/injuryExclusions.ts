@@ -38,6 +38,10 @@ export const INJURY_REGIONS: readonly InjuryRegion[] = [
   { id: "ankle", label: "Ankle / foot" },
 ] as const;
 
+/** An injury in a sentence: "lower back". */
+export const injuryName = (id: string): string =>
+  INJURY_REGIONS.find((r) => r.id === id)?.label.toLowerCase() ?? id;
+
 /** region id → movement names to exclude, matched by {@link isExerciseExcluded}. */
 export const EXCLUDED_MOVEMENTS: Record<string, readonly string[]> = {
   knee: ["squat", "lunge", "jump", "hop", "plyo", "step-up", "wall sit", "pistol", "burpee", "sprint"],

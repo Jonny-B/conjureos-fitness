@@ -447,14 +447,13 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from the active plan. */
-  const editPlan = useCallback(() => {
-    if (!plan) return;
+  /** Open the wizard in edit mode, prefilled from `from`. */
+  const editPlan = useCallback((from: Plan) => {
     leaveRunner();
     setSettingsOpen(false);
-    setPlanEditor(plan);
+    setPlanEditor(from);
     setPlanWizardOpen(true);
-  }, [plan, leaveRunner]);
+  }, [leaveRunner]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -679,7 +678,8 @@ export function App() {
             onPlanChange={setPlan}
             onRun={openWorkout}
             onAskCoach={openCoach}
-            onEditPlan={editPlan}
+            onEditPlan={() => plan && editPlan(plan)}
+            onRebuildPlan={editPlan}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />

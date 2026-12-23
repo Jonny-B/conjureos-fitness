@@ -45,7 +45,7 @@ const show = (p: Plan | null, onPlanChange = vi.fn()) =>
       onPlanChange={onPlanChange}
       onRun={() => {}}
       onAskCoach={() => {}}
-      onEditPlan={() => {}}
+      onEditPlan={() => {}} onRebuildPlan={() => {}}
       onEditWorkouts={() => {}}
       onStartPlan={() => {}}
     />,
