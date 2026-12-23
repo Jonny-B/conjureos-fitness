@@ -28,7 +28,7 @@ interface Movement {
 const MOVEMENTS: readonly Movement[] = [
   { name: "Bodyweight Squats", word: "squat", reps: 12, target: 30 },
   { name: "Wall Push-ups", word: "push", reps: 12, target: 25 },
-  { name: "Glute Bridge", word: "bridge", reps: 12, target: 30 },
+  { name: "Glute Bridge", word: "bridge", reps: 12, target: 30, avoid: ["hip"] },
   { name: "Dead Bug", word: "bug", reps: 10, target: 20 },
   { name: "Plank", word: "plank", holdSec: 30, target: 60, avoid: ["shoulder", "elbow"] },
   { name: "Standing Side Leg Lifts", word: "side leg", reps: 12, target: 25, avoid: ["hip", "ankle"] },
@@ -118,8 +118,9 @@ function refitProgram(
     const said: string[] = [];
     const exercises = w.exercises.flatMap((e): Exercise[] => {
       if (!isExerciseExcluded(e.name, injuries)) {
-        if (!e.notes || !isExerciseExcluded(e.notes, injuries)) return [e];
+        if (!e.notes || !isExerciseExcluded(`${e.name} ${e.notes}`, injuries)) return [e];
         const { notes: _drop, ...rest } = e;
+        said.push(`the note on ${e.name} is taken off`);
         return [rest];
       }
       const key = normalizeExerciseKey(e.name);
@@ -135,6 +136,8 @@ function refitProgram(
       said.push(`${m.name} instead of ${e.name}`);
       return [exerciseOf(m, e)];
     });
+    if (said.length && [w.summary, w.description].some((text) => text && isExerciseExcluded(text, injuries)))
+      said.push("its description is taken off");
     if (said.length) say(`${w.name}: ${said.join(", ")}.`);
     return exercises;
   };
