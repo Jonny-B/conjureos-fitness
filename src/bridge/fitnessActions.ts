@@ -335,7 +335,7 @@ function prescription(sets: ExerciseSet[]): string {
     s.durationSec != null
       ? fmtSeconds(s.durationSec)
       : s.reps != null
-        ? `${s.reps} reps${s.weightKg ? ` @ ${s.weightKg} kg` : ""}`
+        ? `${s.reps} reps${s.weightKg ? ` @ ${round2(s.weightKg)} kg` : ""}`
         : "";
   return per ? `${sets.length} × ${per}` : `${sets.length} sets`;
 }
