@@ -92,8 +92,8 @@ export function CardioPlayer({ workout, units, onFinish, onCancel, saved, onKeep
         {state.autoPaused && <div className="cardio-autopause">Auto-paused</div>}
         {state.gapSec > 0 && (
           <div className="notice notice-soft">
-            Nothing was recorded for {fmtDuration(state.gapSec)} while the app was closed or the phone was asleep. That
-            part is not in the distance or the time.
+            Nothing was recorded for {fmtDuration(state.gapSec)}: the app was closed, the phone was asleep, or there was
+            no GPS signal. That part is not in the distance or the time.
           </div>
         )}
         {started && !state.gps && state.gpsError && (
@@ -104,7 +104,18 @@ export function CardioPlayer({ workout, units, onFinish, onCancel, saved, onKeep
             <button className="link-btn" onClick={() => setManual(true)}>Enter distance by hand</button>
           </div>
         )}
-        {started && !state.gps && !state.gpsError && <div className="muted small">Waiting for GPS…</div>}
+        {started && !state.gps && !state.gpsError && state.gpsPoor && (
+          <div className="notice notice-soft">
+            <span>
+              No GPS signal good enough to measure distance yet. It works best outside, with precise location allowed
+              for this app. You can also add the distance yourself.
+            </span>
+            <button className="link-btn" onClick={() => setManual(true)}>Enter distance by hand</button>
+          </div>
+        )}
+        {started && !state.gps && !state.gpsError && !state.gpsPoor && (
+          <div className="muted small">Waiting for GPS…</div>
+        )}
       </div>
 
       {splits.length > 0 && (
