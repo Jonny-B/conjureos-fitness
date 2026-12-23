@@ -7,6 +7,7 @@ import { isAiNotAgreed } from "../features/aiGate";
 import { healthConsentGeneration, stillCollecting } from "../features/healthConsent";
 import type { CoachChatItem, CoachProposal } from "../features/coach/model";
 import {
+  DECLINED,
   MAX_PROPOSAL_ROUNDS,
   coachTurnInFlight,
   editCoachHistory,
@@ -71,7 +72,7 @@ export function CoachScreen({
       if (!running) {
         if (first) {
           setDraft(first);
-          say(first, history, false, () => setDraft(""));
+          say(first, history, false, () => setDraft(""), "");
         }
         return;
       }
@@ -130,6 +131,7 @@ export function CoachScreen({
         await editCoachHistory((items) => [...(answering ? markAnswered(items) : items), question]);
       const outcome = await coachChat(toChatMessages(withUser), await buildCoachContext(), {
         answering,
+        declined: answering && withUser[withUser.length - 1]?.content === DECLINED,
         canPropose: roundRef.current < MAX_PROPOSAL_ROUNDS,
       });
       if (!stillCollecting(collecting)) return await unkeep();
@@ -162,14 +164,15 @@ export function CoachScreen({
     setBusy(false);
   };
 
-  /** The person's own words, on their way to the coach: red-flag symptoms stop here first. */
-  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, typed = text) => {
+  /** The person's own words, on their way to the coach: red-flag symptoms stop here first,
+   *  read with what the coach last asked. */
+  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, asked = lastAsked(base)) => {
     const send = () => {
       setStopped(null);
       onSend();
       void ask(text, base, answering);
     };
-    if (detectStopSymptom(typed)) setStopped({ send });
+    if (detectStopSymptom(text, asked)) setStopped({ send });
     else send();
   };
 
@@ -183,6 +186,7 @@ export function CoachScreen({
   /** Ask the last question again, still as an answer when it answered a proposal. */
   const askAgain = () => {
     if (messages == null || busy) return;
+    setStopped(null);
     void ask(null, messages, Boolean(messages[messages.length - 2]?.proposal));
   };
 
@@ -202,13 +206,13 @@ export function CoachScreen({
     const parts = [...picks];
     if (otherText.trim()) parts.push(otherText.trim());
     if (parts.length === 0) return;
-    say(parts.join("; "), messages, true, undefined, otherText);
+    say(parts.join("; "), messages, true);
   };
 
   const declineProposal = () => {
     if (messages == null || busy) return;
     setStopped(null);
-    void ask("Leave my plan as it is for now.", messages, true);
+    void ask(DECLINED, messages, true);
   };
 
   if (messages == null) {
@@ -304,6 +308,12 @@ export function CoachScreen({
   );
 }
 
+/** What the coach said or asked last, when nothing has been said since. */
+function lastAsked(items: CoachChatItem[]): string {
+  const last = items[items.length - 1];
+  return last?.role === "assistant" ? `${last.content}\n${last.proposal?.question ?? ""}` : "";
+}
+
 /** An interactive plan-change proposal — choice chips + free text + decline. */
 function ProposalCard({
   proposal,
@@ -332,6 +342,7 @@ function ProposalCard({
           <button
             key={o.label}
             className={`chip${picks.includes(o.label) ? " selected" : ""}`}
+            aria-pressed={picks.includes(o.label)}
             onClick={() => onToggle(o.label)}
           >
             {o.label}

@@ -121,8 +121,9 @@ groupDone?, groupSize?, evaluation? }`.
   goal, e.g. `"5 km"` or `"30 min"`), and `exercises: { name, prescription }[]`
   where `prescription` reads like `"3 × 10 reps"`, `"3 × 10 reps @ 12 kg"` or
   `"4 × 45s"`.
-- `workout` is absent when there is no plan, the plan has no program, or the
-  current group is finished; `message` says which. `evaluation` is true when
+- `workout` is absent when there is no plan, the plan has no program, the
+  current group is finished, or the workout waits for the person's OK on the Plan
+  tab; `message` says which. `evaluation` is true when
   the group re-tests the plan's benchmarks.
 
 ## logWorkout

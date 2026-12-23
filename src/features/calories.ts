@@ -9,9 +9,9 @@
  */
 
 import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
-import { DEFAULT_PROFILE } from "../types";
 import { isAiAvailable } from "../bridge/ai";
 import { completeUnderAgreement } from "./aiGate";
+import { DEFAULT_PROFILE } from "../types";
 
 /**
  * How a burn figure was arrived at. Surfaced in the UI so an estimate is

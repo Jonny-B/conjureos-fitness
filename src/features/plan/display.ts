@@ -11,7 +11,8 @@
  * These helpers are the display-side guard. They change nothing on disk.
  */
 
-import type { Plan, PlanGoal } from "../../types";
+import type { Benchmark, Plan, PlanGoal, Profile } from "../../types";
+import { fmtClock, fmtLift, kmToMi } from "../units";
 import { COACH_AND_WORKOUTS_ENABLED } from "../flags";
 
 const MODE_LABEL: Record<string, string> = {
@@ -36,4 +37,12 @@ export function planModeLabel(plan: Plan): string {
 export function visiblePlanGoals(plan: Plan): PlanGoal[] {
   if (COACH_AND_WORKOUTS_ENABLED) return plan.goals;
   return plan.goals.filter((g) => g.kind !== "workout");
+}
+
+/** Format a benchmark value with its unit; weight/distance respect display units. */
+export function formatBenchmarkValue(v: number, b: Benchmark, units: Profile["units"]): string {
+  if (b.metric === "durationSec") return v >= 60 ? fmtClock(v) : `${Math.round(v)}s`;
+  if (b.metric === "weightKg") return fmtLift(v, units);
+  if (b.metric === "distanceKm" && units === "imperial") return `${kmToMi(v).toFixed(2)} mi`;
+  return `${Math.round(v * 10) / 10} ${b.unit}`;
 }

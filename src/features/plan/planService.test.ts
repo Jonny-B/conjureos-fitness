@@ -189,6 +189,7 @@ describe("modifyPlanInPlace", () => {
     const saved = (await (await getRepository()).getPlan())!;
     expect(saved.id).toBe(now.id);
     expect(saved.safety.injuries).toEqual(["shoulder"]);
+    expect(saved.safetyAsked).toBe(true);
     expect(saved.program!.workouts[0]!.workout.exercises.map((e) => e.name)).toEqual(["Bodyweight Squats"]);
     // Push-ups are out as well, so what they measured is not chased any more.
     expect(saved.program!.benchmarks.map((b) => b.name)).not.toContain("Push-ups");
@@ -257,7 +258,7 @@ describe("applyCoachPlanChange", () => {
     const fit: Plan = { ...plan, mode: "get_fit" };
     await (await getRepository()).savePlan(fit);
     const none = await applyCoachPlanChange(fit, cogProfile, goals, { summary: "", dailyCalories: 1800 });
-    expect(none).toEqual({ plan: null, notDone: ["Your plan has no calorie target."] });
+    expect(none).toEqual({ plan: null, done: [], notDone: ["Your plan has no calorie target."] });
   });
 
   it("sets a goal weight against the person's own weight, or says there is none (bug hunt D8 S5)", async () => {
@@ -266,7 +267,7 @@ describe("applyCoachPlanChange", () => {
     await repo.saveProfile(nobodys);
     const change = { summary: "", goalWeightKg: 74 };
     expect(await applyCoachPlanChange(plan, nobodys, goals, change)).toEqual({
-      plan: null,
+      plan: null, done: [],
       notDone: ["There is no weight for you yet to set a goal against."],
     });
     await repo.upsertWeight({ date: "2026-07-22", weightKg: 90 });

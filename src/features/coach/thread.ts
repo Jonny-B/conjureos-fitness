@@ -12,6 +12,8 @@ import type { CoachChatItem, CoachProposal } from "./model";
 
 export const CHAT_PATH = "coach-chat.json";
 export const MAX_STORED = 40;
+/** What "Leave it as is" says. */
+export const DECLINED = "Leave my plan as it is for now.";
 /** Initial proposal plus one follow-up, as in the Coach tab. */
 export const MAX_PROPOSAL_ROUNDS = 2;
 
@@ -42,7 +44,21 @@ async function readThread(): Promise<CoachChatItem[]> {
 
 /** The conversation, oldest first. Never throws. */
 export async function loadCoachHistory(): Promise<CoachChatItem[]> {
-  return readThread().catch(() => []);
+  const items = await readThread().catch(() => []);
+  return items.map((m) =>
+    m.role === "assistant" && m.content ? { ...m, content: withoutMarkdown(m.content) } : m,
+  );
+}
+
+/** The AI's words as the app can show them: it draws no markdown, so bold marks
+ *  and heading marks would be read as they are (bug hunt D8 L26). */
+export function withoutMarkdown(said: string): string {
+  return said
+    .replace(/\*\*/g, "")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .replace(/(^|[\s(])\*([^\s*][^*\n]*)\*(?=[\s).,!?:;]|$)/gm, "$1$2")
+    .replace(/^#{1,6}[ \t]+/gm, "")
+    .replace(/^([ \t]*)[*-][ \t]+/gm, "$1• ");
 }
 
 /**

@@ -17,6 +17,10 @@ const ruleFor = (css: string, selector: string) => {
   return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
 };
 
+it("Leave it, beside Apply, is at least 44px (bug hunt D8 nit 10)", async () => {
+  expect(ruleFor(await stylesheet(), ".coach-proposal-actions .link-btn")).toMatch(/min-height:\s*44px/);
+});
+
 describe("tap targets for the ConjureOS Chat agreement", () => {
   it("are at least 44px on the Chat sheet and in Settings' Privacy block, where its row sits", async () => {
     const css = await stylesheet();

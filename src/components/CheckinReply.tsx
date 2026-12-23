@@ -46,6 +46,11 @@ export function CheckinReply({
       {asking && (
         <div className="coach-proposal">
           <p className="coach-proposal-why muted small">{change.summary}</p>
+          <ul className="plan-summary plan-changes">
+            {change.lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
           <p className="coach-proposal-q">Want me to apply this change to your workouts?</p>
           <div className="coach-proposal-actions">
             <button

@@ -1,12 +1,14 @@
-import { isAssumedWeight } from "../features/calories";
-import { useEffect, useState } from "react";
+import { isGiven } from "../features/profile";
+import { useEffect, useMemo, useState } from "react";
 import type { Benchmark, Goals, Plan, ProgramWorkout, Profile, WeightEntry } from "../types";
-import { DEFAULT_GOALS, DEFAULT_PROFILE } from "../types";
+import { DEFAULT_GOALS } from "../types";
+import { isAssumedWeight } from "../features/calories";
 import { getRepository } from "../data/repository";
 import { todayISO } from "../features/diary";
 import { bmi } from "../features/goals";
 import { benchmarkProgress, lowerIsBetter } from "../features/plan/program";
 import { modeTracksFood } from "../features/plan/model";
+import { ruledOutIn, type RuledOut } from "../features/plan/refit";
 import {
   currentGroup,
   isEvaluationGroup,
@@ -15,6 +17,7 @@ import {
 } from "../features/plan/groups";
 import {
   goalsToTargets,
+  nextGroupUnderway,
   recordManualBenchmarkEntry,
   startNextGroup,
   targetsToGoals,
@@ -22,9 +25,12 @@ import {
   updatePlan,
   type ManualBenchmarkEntry,
 } from "../features/plan/planService";
-import { fmtClock, fmtLift, fmtWeight, kmToMi, liftToKg, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { formatBenchmarkValue } from "../features/plan/display";
+import { fmtWeight, liftToKg, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
+import { RuledOutCard } from "../components/RuledOutCard";
+import { StillTrueCard } from "../components/StillTrueCard";
 import { pickWeightKg } from "../components/WeightCard";
 import { CheckIcon, PlayIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -53,6 +59,7 @@ export function PlanScreen({
   onRun,
   onAskCoach,
   onEditPlan,
+  onRebuildPlan,
   onEditWorkouts,
   onStartPlan,
   nonce = 0,
@@ -67,6 +74,8 @@ export function PlanScreen({
   onAskCoach: (question: string) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
+  /** Edit plan, opened on this one's answers. */
+  onRebuildPlan: (plan: Plan) => void;
   /** Edit just the workouts/sets — opens the program editor. */
   onEditWorkouts: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
@@ -78,14 +87,20 @@ export function PlanScreen({
   // nothing without a workout program — so a food-only plan needs its own
   // header or there is no way to reach the plan editor at all.
   const showProgram = COACH_AND_WORKOUTS_ENABLED && !!plan?.program;
+  const ruledOut = useMemo(() => ruledOutIn(plan), [plan]);
 
   return (
     <div className="plan-screen">
+      {plan && <StillTrueCard plan={plan} onPlanChange={onPlanChange} onRebuild={onRebuildPlan} />}
+      {plan && ruledOut && (
+        <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />
+      )}
       {!plan && <PlanCtaCard onStartPlan={onStartPlan} />}
       {plan && !showProgram && <PlanHeaderSection plan={plan} onEditPlan={onEditPlan} />}
       {plan && showProgram && (
         <ProgramSection
           plan={plan}
+          ruledOut={ruledOut}
           units={units}
           onEditPlan={onEditPlan}
           onEditWorkouts={onEditWorkouts}
@@ -275,6 +290,7 @@ function PlanCtaCard({ onStartPlan }: { onStartPlan: () => void }) {
 
 function ProgramSection({
   plan,
+  ruledOut,
   units,
   onEditPlan,
   onEditWorkouts,
@@ -282,13 +298,30 @@ function ProgramSection({
   onPlanChange,
 }: {
   plan: Plan | null;
+  /** What waits for the person's OK (RuledOutCard). */
+  ruledOut: RuledOut | null;
   units: Profile["units"];
   onEditPlan: () => void;
   onEditWorkouts: () => void;
   onStart: (pw: ProgramWorkout) => void;
   onPlanChange: (plan: Plan | null) => void;
 }) {
-  const [advancing, setAdvancing] = useState(false);
+  const planId = plan?.id;
+  const [advancing, setAdvancing] = useState(() => nextGroupUnderway(planId) != null);
+  // Left while the next group was being written: it comes in here on return.
+  useEffect(() => {
+    const underway = nextGroupUnderway(planId);
+    if (!underway) return;
+    let alive = true;
+    void underway.then(
+      (next) => alive && (setAdvancing(false), onPlanChange(next)),
+      () => alive && setAdvancing(false),
+    );
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planId]);
   // The evaluation workout whose results are being typed in manually, or null.
   const [entryFor, setEntryFor] = useState<ProgramWorkout | null>(null);
 
@@ -297,6 +330,7 @@ function ProgramSection({
 
   const cur = currentGroup(program);
   const evaluating = isEvaluationGroup(program, cur);
+  const waits = (pw: ProgramWorkout) => ruledOut?.waiting.has(pw.id) === true;
   const groupWorkouts = workoutsInGroup(program, cur);
   const doneCount = groupWorkouts.filter((w) => w.completedAt != null).length;
   const complete = isGroupComplete(program, cur);
@@ -336,7 +370,7 @@ function ProgramSection({
             <button className="link-btn section-action" onClick={onEditPlan}>
               Edit plan
             </button>
-            {plan?.program && (
+            {!ruledOut && (
               <button className="link-btn section-action" onClick={onEditWorkouts}>
                 Edit workouts
               </button>
@@ -364,7 +398,8 @@ function ProgramSection({
               </li>
             ))}
           </ul>
-          {nextEval && (
+          {nextEval && waits(nextEval) && <p className="muted small">{WAITS}</p>}
+          {nextEval && !waits(nextEval) && (
             <>
               <button className="btn primary block" onClick={() => onStart(nextEval)}>
                 Start the benchmark
@@ -387,10 +422,7 @@ function ProgramSection({
             programWorkout={entryFor}
             units={units}
             onClose={() => setEntryFor(null)}
-            onSaved={(next) => {
-              setEntryFor(null);
-              onPlanChange(next);
-            }}
+            onPlanChange={onPlanChange}
           />
         )}
       </section>
@@ -408,9 +440,11 @@ function ProgramSection({
           <button className="link-btn section-action" onClick={onEditPlan}>
             Edit plan
           </button>
-          <button className="link-btn section-action" onClick={onEditWorkouts}>
-            Edit workouts
-          </button>
+          {!ruledOut && (
+            <button className="link-btn section-action" onClick={onEditWorkouts}>
+              Edit workouts
+            </button>
+          )}
         </span>
       </div>
 
@@ -430,7 +464,7 @@ function ProgramSection({
                 {done && <CheckIcon size={16} />}
               </button>
               <div className="workout-row-main">
-                <button className={`workout-card${done ? " done" : ""}`} onClick={() => onStart(pw)}>
+                <button className={`workout-card${done ? " done" : ""}`} disabled={waits(pw)} onClick={() => onStart(pw)}>
                   <div className="workout-card-text">
                     <div className="workout-name">
                       {pw.workout.name}
@@ -441,12 +475,15 @@ function ProgramSection({
                       {metaLine(pw.workout)}
                       {provisional && <span className="provisional-tag"> · provisional</span>}
                     </div>
+                    {waits(pw) && <div className="workout-summary">{WAITS}</div>}
                   </div>
-                  <span className="workout-play" aria-hidden>
-                    <PlayIcon size={18} />
-                  </span>
+                  {!waits(pw) && (
+                    <span className="workout-play" aria-hidden>
+                      <PlayIcon size={18} />
+                    </span>
+                  )}
                 </button>
-                {pw.isBenchmark && !done && (
+                {pw.isBenchmark && !done && !waits(pw) && (
                   <button className="link-btn workout-manual-entry" onClick={() => setEntryFor(pw)}>
                     Know your numbers? Enter results instead
                   </button>
@@ -462,7 +499,10 @@ function ProgramSection({
         {complete ? " — nice work." : ""}
       </div>
 
-      {complete && (
+      {complete && ruledOut && (
+        <p className="muted small">Your next group of workouts waits for your OK at the top of this page.</p>
+      )}
+      {complete && !ruledOut && (
         <button className="btn primary block" disabled={advancing} onClick={() => void advance()}>
           {advancing
             ? "Building your next workouts…"
@@ -489,15 +529,14 @@ function ProgramSection({
           programWorkout={entryFor}
           units={units}
           onClose={() => setEntryFor(null)}
-          onSaved={(next) => {
-            setEntryFor(null);
-            onPlanChange(next);
-          }}
+          onPlanChange={onPlanChange}
         />
       )}
     </section>
   );
 }
+
+const WAITS = "Waiting for your OK at the top of this page.";
 
 // ── Manual evaluation entry ────────────────────────────────────────────
 
@@ -526,13 +565,13 @@ function EvalEntrySheet({
   programWorkout,
   units,
   onClose,
-  onSaved,
+  onPlanChange,
 }: {
   plan: Plan;
   programWorkout: ProgramWorkout;
   units: Profile["units"];
   onClose: () => void;
-  onSaved: (plan: Plan | null) => void;
+  onPlanChange: (plan: Plan | null) => void;
 }) {
   useScrollLock();
   const program = plan.program!;
@@ -561,7 +600,15 @@ function EvalEntrySheet({
     if (!canSave) return;
     setBusy(true);
     try {
-      onSaved(await recordManualBenchmarkEntry(plan, programWorkout.id, entries(), onSaved));
+      let saved = false;
+      const next = await recordManualBenchmarkEntry(plan, programWorkout.id, entries(), (p) => {
+        saved = true;
+        onPlanChange(p);
+        onClose();
+      });
+      // The workouts sized to them come in later, whatever is open by then.
+      onPlanChange(next);
+      if (!saved) onClose();
     } finally {
       setBusy(false);
     }
@@ -589,8 +636,9 @@ function EvalEntrySheet({
 
         <div className="sheet-body">
           <p className="muted small">
-            Already know where you stand? Enter your numbers and your workouts calibrate to them —
-            same as doing the evaluation. Leave anything you're unsure of blank.
+            Already know where you stand? Enter your numbers and your workouts calibrate to them,
+            same as doing the evaluation. They count as test results, not as a workout you did today.
+            Leave anything you're unsure of blank.
           </p>
           {benchmarks.map((b) => (
             <div className="field" key={b.id}>
@@ -659,14 +707,6 @@ function BenchmarkCard({ benchmark: b, units }: { benchmark: Benchmark; units: P
       )}
     </div>
   );
-}
-
-/** Format a benchmark value with its unit; weight/distance respect display units. */
-function formatBenchmarkValue(v: number, b: Benchmark, units: Profile["units"]): string {
-  if (b.metric === "durationSec") return v >= 60 ? fmtClock(v) : `${Math.round(v)}s`;
-  if (b.metric === "weightKg") return fmtLift(v, units);
-  if (b.metric === "distanceKm" && units === "imperial") return `${kmToMi(v).toFixed(2)} mi`;
-  return `${Math.round(v * 10) / 10} ${b.unit}`;
 }
 
 /**
@@ -774,7 +814,7 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
                   {changeDisplay} {weightUnit(units)} overall
                 </span>
               )}
-              {profile && !isAssumedWeight([], profile) && profile.heightCm !== DEFAULT_PROFILE.heightCm && (
+              {profile && !isAssumedWeight([], profile) && isGiven(profile, "heightCm") && (
                 <span className="muted">
                   BMI {bmi({ ...profile, weightKg: latest?.weightKg ?? profile.weightKg })}
                 </span>
@@ -821,7 +861,7 @@ const STARTERS = [
   "How am I doing this week?",
   "What should I focus on tomorrow?",
   "This plan feels too hard",
-  "What should I eat before a workout?",
+  ...(NUTRITION_ENABLED ? ["What should I eat before a workout?"] : []),
 ];
 
 export function CoachLauncher({ onAsk }: { onAsk: (question: string) => void }) {

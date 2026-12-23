@@ -2506,7 +2506,8 @@ button.home-card {
 button.home-card:hover {
   border-color: var(--accent);
 }
-.unfinished-card h2 {
+.unfinished-card h2,
+.ruled-out-card h2 {
   margin: 2px 0;
   font-size: 18px;
 }
@@ -3069,6 +3070,9 @@ button.home-card:hover {
 .body-stats .field span {
   white-space: nowrap;
 }
+.body-stats .field .field-hint {
+  white-space: normal;
+}
 .units-toggle { flex-wrap: nowrap; }
 .units-toggle .chip { padding: 7px 10px; font-size: 12px; }
 .plan-dates { align-items: end; gap: 14px; }
@@ -3438,7 +3442,10 @@ input[type="date"].text-input {
 }
 .coach-unanswered .link-btn { flex: none; min-height: 44px; }
 /* Red-flag words: read this before anything goes to the coach. */
-.stop-notice { margin: 8px 0 12px; font-size: 14px; }
+.stop-notice { flex: none; margin: 8px 0 12px; font-size: 14px; scroll-margin-top: 8px; }
+.stop-notice:focus { outline: none; }
+/* Under the notice the message box scrolls with the page instead of covering it. */
+.stop-notice + .coach-input-row { position: static; }
 .stop-notice p { margin: 6px 0 0; color: var(--text); }
 .stop-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .stop-notice-actions .btn { flex: 1; min-height: 44px; }
@@ -3472,6 +3479,7 @@ input[type="date"].text-input {
   justify-content: space-between;
   gap: 8px;
 }
+.coach-proposal-actions .link-btn { min-height: 44px; padding: 6px 10px; margin-left: -10px; }
 .coach-input-row {
   display: flex;
   gap: 8px;

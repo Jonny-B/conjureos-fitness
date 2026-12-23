@@ -156,6 +156,17 @@ describe("coachChat says what really happened to the plan (bug hunt D8 F12)", ()
     expect(out.reply).toMatch(/Not changed: "lunge" is not in your program/);
   });
 
+  it("a change with an empty sentence is still said to be made, and what it was (S2, S3)", async () => {
+    const out = await answer('<adjust>{ "summary": " ", "changes": [ { "op": "setReps", "exerciseKey": "squat", "reps": 8 } ] }</adjust>');
+    expect((await stored())!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(8);
+    expect(out.reply).toBe("✓ Plan updated: Adjusted your plan\n• Squat: 10 to 8 reps");
+  });
+
+  it("a moved end date is said in dates", async () => {
+    const out = await answer('OK.<planchange>{ "summary": "More time", "endDate": "2026-08-11" }</planchange>');
+    expect(out.reply).toContain("✓ Plan updated: More time\n• Ends: 2026-07-28 to 2026-08-11");
+  });
+
   it("an end date before the start is not taken, and says so", async () => {
     const out = await answer('Done.<planchange>{ "summary": "Ends sooner", "endDate": "2026-06-01" }</planchange>');
     expect(out.planUpdate).toBeUndefined();
@@ -191,6 +202,37 @@ describe("coachChat says what really happened to the plan (bug hunt D8 F12)", ()
   });
 });
 
+describe("leave it as it is", () => {
+  it.each([
+    ["a change", `Done, lighter squats!${ADJUST}`],
+    ["an end date", 'Moved it.<planchange>{ "summary": "x", "endDate": "2026-08-11" }</planchange>'],
+    ["another question", PROPOSE],
+  ])("%s in the answer to a no is not applied or asked", async (_name, raw) => {
+    complete.mockResolvedValueOnce(raw);
+    const out = await coachChat([{ role: "user", content: "Leave my plan as it is for now." }], ctx, { answering: true, declined: true });
+    expect(out.planUpdate).toBeUndefined();
+    expect(out.proposal).toBeUndefined();
+    expect(out.reply).not.toMatch(/Done|Moved/);
+    expect(await stored()).toEqual(plan);
+  });
+
+  it("keeps the coach's kind words", async () => {
+    complete.mockResolvedValueOnce("Sounds good, we stay the course.");
+    const out = await coachChat([{ role: "user", content: "no" }], ctx, { answering: true, declined: true });
+    expect(out.reply).toBe("Sounds good, we stay the course.");
+  });
+});
+
+describe("plain text (bug hunt D8 L26)", () => {
+  it("bold, headings and bullets lose their marks, in the chat and in a check-in", async () => {
+    complete.mockResolvedValueOnce("## Your week\n**Strong** work: *three* days.\n- Squats up\n* 3 * 10 done");
+    const out = await coachChat([{ role: "user", content: "how am I doing" }], ctx);
+    expect(out.reply).toBe("Your week\nStrong work: three days.\n• Squats up\n• 3 * 10 done");
+    complete.mockResolvedValueOnce(JSON.stringify({ reply: "**Great** job\n- rest now", notes: [], summary: "", adjustment: null }));
+    expect((await evaluateCheckin("day", [], ctx)).reply).toBe("Great job\n• rest now");
+  });
+});
+
 describe("a check-in asks before it changes the program (bug hunt D8 F11)", () => {
   const answers = [{ id: "w_free", question: "Anything else?", value: "too hard" }];
   const checkin = (adjustment: unknown) => {
@@ -202,6 +244,7 @@ describe("a check-in asks before it changes the program (bug hunt D8 F11)", () =
   it("offers the change and saves nothing", async () => {
     const out = await checkin(LIGHTER);
     expect(out.change?.summary).toBe("Lighter squats");
+    expect(out.change?.lines).toEqual(["Squat: 10 to 8 reps"]);
     expect(await stored()).toEqual(plan);
     expect((await loadMemory()).events.map((e) => e.kind)).toEqual(["workout_reflect"]);
   });

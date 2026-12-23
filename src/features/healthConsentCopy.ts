@@ -15,6 +15,17 @@ export const CONSENT_BODY: string[] = [
   "Some features send part of it to an AI to work. This is every one of them.",
 ];
 
+/**
+ * The first line of the screen for someone who has used the app before: their
+ * agreement was to an older wording, or it could not be read.
+ */
+export const CONSENT_AGAIN: Record<"older" | "unread", string> = {
+  older:
+    "You agreed to this before. We now list everything the app sends to the AI, so please read it again. Your plan and workouts are still here.",
+  unread:
+    "We could not check whether you agreed before. If you did, close the app and open it again. Your plan and workouts are still here.",
+};
+
 /** One request to the AI: when it goes, what it carries, and the module that sends it. */
 export interface AiSend {
   when: string;

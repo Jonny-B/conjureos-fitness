@@ -19,6 +19,7 @@ const repo = {
 };
 vi.mock("../data/repository", () => ({ getRepository: async () => repo }));
 vi.mock("../bridge/vfs", () => ({
+  brokenCopy: (p: string) => p.replace(".json", ".broken.json"),
   vfs: {
     rm: async (p: string) => {
       if (broken.has(p) || missing.has(p)) throw new Error(`cannot remove ${p}`);

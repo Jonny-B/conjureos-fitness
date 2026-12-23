@@ -45,7 +45,7 @@ const show = (p: Plan | null, onPlanChange = vi.fn(), profile: Profile | null = 
       onPlanChange={onPlanChange}
       onRun={() => {}}
       onAskCoach={() => {}}
-      onEditPlan={() => {}}
+      onEditPlan={() => {}} onRebuildPlan={() => {}}
       onEditWorkouts={() => {}}
       onStartPlan={() => {}}
     />,
@@ -80,7 +80,7 @@ describe("Plan tab number fields", () => {
     await typeIn(field("Today's weight"), "82,4", true);
     await tap("Log");
     expect((await (await getRepository()).listWeights())[0]!.weightKg).toBe(82.4);
-    expect(field("Today's weight").value).toBe("");
+    await until(() => expect(field("Today's weight").value).toBe(""));
   });
 
   it("saves benchmark results typed with a comma", async () => {

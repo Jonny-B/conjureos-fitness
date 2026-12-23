@@ -15,8 +15,10 @@ import { todayISO } from "../diary";
 import { NUTRITION_ENABLED } from "../flags";
 import { adjustPlan, parseAdjustment } from "../plan/analyze";
 import { applyCoachAdjustment, applyCoachPlanChange, type CoachPlanChange } from "../plan/planService";
+import { programChanges } from "../plan/whatChanged";
 import { renderMemory } from "./context";
 import { remember } from "./memory";
+import { withoutMarkdown } from "./thread";
 import type {
   CheckinChange,
   CheckinKind,
@@ -52,7 +54,7 @@ They just answered a short check-in. Reply with ONLY a JSON object:
     "summary": string,
     "adjustment": ${ADJUSTMENT_SHAPE} | null }
 Rules:
-- "reply": 1-3 encouraging sentences reacting to THEIR answers and history. Reference specifics (a PR, a trend, their words). No generic filler.
+- "reply": 1-3 encouraging sentences reacting to THEIR answers and history. Reference specifics (a PR, a trend, their words). No generic filler. Plain text, no markdown.
 - "notes": 0-3 SHORT durable facts worth remembering long-term (preferences, constraints, recurring struggles). Empty array if none.
 - "summary": one paragraph (<80 words) updating the running summary of their journey, folding in today.
 - "adjustment": null unless their answers CLEARLY warrant a small program tweak (e.g. everything too hard -> ease off; too easy -> nudge up). Prefer null. ${ADJUSTMENT_RULES} Keep changes tiny and safe. The app shows them "summary" and asks them first, so "reply" must never say a change was made.
@@ -74,7 +76,7 @@ ONLY AFTER the user answers a proposal, apply the change with ONE block:
 The app validates + applies whichever block(s) you include, and tells them what was changed and what could not be. If they decline, leave things and say so warmly. Ask AT MOST ONE follow-up <propose> before you apply or drop it. Never mention these tags.
 
 MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too. Never mention this tag.
-Keep replies short (2-5 sentences) unless they ask for detail.`;
+Keep replies short (2-5 sentences) unless they ask for detail. Write plain text: the app shows no markdown, so no asterisks, headings or tables.`;
 
 /**
  * Right before each write that follows an answer: the agreement to keep
@@ -136,7 +138,9 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
-    const o = JSON.parse(extractJson(raw)) as Record<string, unknown>;
+    const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
+      typeof v === "string" ? withoutMarkdown(v) : v,
+    ) as Record<string, unknown>;
     const reply =
       typeof o.reply === "string" && o.reply.trim() ? o.reply.trim() : "Logged — thanks for checking in.";
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
@@ -145,9 +149,15 @@ export async function evaluateCheckin(
     const adjustment =
       o.adjustment && typeof o.adjustment === "object" ? parseAdjustment(JSON.stringify(o.adjustment)) : null;
     // Offered only when it would change something.
+    const next = adjustment && ctx.plan ? adjustPlan(ctx.plan, adjustment).program : null;
     const change =
-      adjustment && ctx.plan && adjustPlan(ctx.plan, adjustment).program
-        ? { summary: adjustment.summary, adjustment, plan: ctx.plan }
+      next && adjustment && ctx.plan?.program
+        ? {
+            summary: adjustment.summary,
+            lines: programChanges(ctx.plan.program, next, ctx.profile?.units ?? "metric"),
+            adjustment,
+            plan: ctx.plan,
+          }
         : undefined;
 
     keep(collecting);
@@ -170,17 +180,19 @@ export async function evaluateCheckin(
 const rememberAdjusted = (summary: string) =>
   remember({ events: [{ at: new Date().toISOString(), kind: "plan_adjusted", text: summary }] });
 
-/** What a change did, for the person: what was changed and what was not. */
-const outcomeText = (summary: string, notDone: string[]): string =>
-  summary
-    ? `✓ Plan updated: ${summary}${notDone.length ? `\n\nNot changed: ${notDone.join(" ")}` : ""}`
+/** What a change did, for the person: what was changed and what was not. `summary`
+ *  is null when nothing was. */
+const outcomeText = (summary: string | null, done: string[], notDone: string[]): string =>
+  summary != null
+    ? [`✓ Plan updated: ${summary}`, ...done.map((d) => `• ${d}`)].join("\n") +
+      (notDone.length ? `\n\nNot changed: ${notDone.join(" ")}` : "")
     : `Nothing in your plan changed. ${notDone.join(" ") || "That change could not be read."}`;
 
 /** The person said yes to a check-in's change: apply it to the plan as it is now. */
 export async function applyCheckinChange(change: CheckinChange): Promise<{ plan: Plan | null; message: string }> {
-  const { plan, notDone } = await applyCoachAdjustment(change.plan, change.adjustment);
+  const { plan, done, notDone } = await applyCoachAdjustment(change.plan, change.adjustment);
   if (plan) await rememberAdjusted(change.summary);
-  return { plan, message: outcomeText(plan ? change.summary : "", notDone) };
+  return { plan, message: outcomeText(plan && change.summary, done, notDone) };
 }
 
 /** Parse a `<propose>` block into a CoachProposal, or null if absent/invalid. */
@@ -274,6 +286,8 @@ export interface CoachChatOptions {
   /** True when this turn is the user answering a pending proposal — only then
    *  may a returned <adjust> actually apply. */
   answering?: boolean;
+  /** True when that answer is "leave it as it is". */
+  declined?: boolean;
   /** False once the one-follow-up budget is spent — a returned <propose> is
    *  dropped (the coach must apply or drop the change instead of asking again). */
   canPropose?: boolean;
@@ -300,9 +314,11 @@ export async function coachChat(
   if (!isAiAvailable()) throw new Error("AI isn't available here.");
   const collecting = healthConsentGeneration();
   const system = `${CHAT_SYSTEM_BASE}\n\nCONTEXT\n${ctx.rendered}\n\nCOACH MEMORY\n${renderMemory(ctx)}`;
-  const raw = await completeUnderAgreement(
-    { system, messages: history.slice(-16), maxTokens: COACH_MAX_TOKENS, tier: "capable" },
-    collecting,
+  const raw = withoutMarkdown(
+    await completeUnderAgreement(
+      { system, messages: history.slice(-16), maxTokens: COACH_MAX_TOKENS, tier: "capable" },
+      collecting,
+    ),
   );
   const reply = stripTags(raw);
 
@@ -313,6 +329,12 @@ export async function coachChat(
   if (mem) {
     keep(collecting);
     await remember(mem);
+  }
+
+  // They said no: whatever the answer holds, nothing changes and nothing is asked again.
+  if (opts?.declined) {
+    const claims = /<(adjust|planchange)>/.test(raw);
+    return { reply: (!claims && reply) || "OK. Your plan stays as it is." };
   }
 
   // 1. A proposal (the ask) takes precedence, unless the follow-up budget is spent.
@@ -331,12 +353,14 @@ export async function coachChat(
   if (opts?.answering && /<(adjust|planchange)>/.test(raw)) {
     let plan: Plan | null = null;
     const summaries: string[] = [];
+    const done: string[] = [];
     const notDone: string[] = [];
     if (planChange) {
       keep(collecting);
       const res = await applyCoachPlanChange(ctx.plan, ctx.profile, ctx.goals, planChange);
       if (res.plan) summaries.push(planChange.summary);
       plan = res.plan;
+      done.push(...res.done);
       notDone.push(...res.notDone);
     }
     if (adj) {
@@ -344,10 +368,11 @@ export async function coachChat(
       const res = await applyCoachAdjustment(ctx.plan, adj);
       if (res.plan) summaries.push(adj.summary);
       plan = res.plan ?? plan;
+      done.push(...res.done);
       notDone.push(...res.notDone);
     }
     const summary = summaries.join("; ");
-    const said = outcomeText(summary, notDone);
+    const said = outcomeText(plan && summary, done, notDone);
     // The model wrote its reply before anything was applied, so when nothing was, it is not shown.
     if (!plan) return { reply: said };
     keep(collecting);

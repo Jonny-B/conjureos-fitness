@@ -8,6 +8,7 @@ import { onAgreementRequest } from "./bridge/agreement";
 import { HealthConsentGate } from "./components/HealthConsentGate";
 import { ChatConsentSheet } from "./components/ChatConsentSheet";
 import {
+  agreementBefore,
   healthAgreementOnFile,
   healthConsentGranted,
   loadHealthConsent,
@@ -20,6 +21,7 @@ import { CHAT_AGREEMENT_NOT_SAVED } from "./features/chatConsentCopy";
 import { todayISO } from "./features/diary";
 import {
   archivePlan,
+  calibrateIfDue,
   commitNewPlan,
   loadPlan,
   modifyPlanInPlace,
@@ -363,6 +365,13 @@ export function App() {
     };
   }, []);
 
+  // The app was closed before the workouts were sized to a first benchmark result.
+  useEffect(() => {
+    if (consent !== "yes" || !ready || !plan?.program?.calibrationDue) return;
+    void calibrateIfDue(plan).then((next) => setPlan((cur) => (cur?.id === plan.id ? next : cur)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, [consent, ready]);
+
   // Whether today's coach check-in exists (drives the evening banner).
   useEffect(() => {
     let alive = true;
@@ -469,14 +478,13 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from the active plan. */
-  const editPlan = useCallback(() => {
-    if (!plan) return;
+  /** Open the wizard in edit mode, prefilled from `from`. */
+  const editPlan = useCallback((from: Plan) => {
     leaveRunner();
     setSettingsOpen(false);
-    setPlanEditor(plan);
+    setPlanEditor(from);
     setPlanWizardOpen(true);
-  }, [plan, leaveRunner]);
+  }, [leaveRunner]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -515,8 +523,10 @@ export function App() {
   if (consent === "no") {
     return (
       <HealthConsentGate
+        before={agreementBefore()}
         withdrawal={withdrawal}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={() => void onDataCleared()}
         onAgree={() => {
           setWithdrawal("saved");
           const chatAsked = chatAfterKeep.current;
@@ -701,7 +711,8 @@ export function App() {
             onPlanChange={setPlan}
             onRun={openWorkout}
             onAskCoach={openCoach}
-            onEditPlan={editPlan}
+            onEditPlan={() => plan && editPlan(plan)}
+            onRebuildPlan={editPlan}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />

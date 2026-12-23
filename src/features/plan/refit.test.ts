@@ -60,7 +60,7 @@ describe("refitPlan", () => {
     expect(ev).toMatchObject({ id: "ev", group: 1, completedAt: "2026-07-02T10:00:00Z" });
     expect(r.changes).toEqual([
       "Evaluation: Glute Bridge instead of Push-ups.",
-      "Push Day: Glute Bridge instead of Push-ups, Bodyweight Squats instead of Shoulder Press.",
+      "Push Day: Glute Bridge instead of Push-ups, Bodyweight Squats instead of Shoulder Press, its description is taken off.",
       "Your Push-ups target becomes 30 reps of Glute Bridge, measured from scratch.",
       "Your goal “Pull-ups every other day” is taken off.",
     ]);
@@ -70,6 +70,25 @@ describe("refitPlan", () => {
     const now = { ...PLAN, program: { ...PLAN.program!, workouts: [{ ...EVAL, workout: w("w0", "Evaluation", ["Pull-ups", "Air Squats"]) }] } };
     const names = refitPlan(now, { ...SAFETY, injuries: ["shoulder"] }).program!.workouts[0]!.workout.exercises.map((e) => e.name);
     expect(names).toEqual(["Glute Bridge", "Air Squats"]);
+  });
+
+  it("says when a note goes, and drops only the note (nit 3)", () => {
+    const now = structuredClone(PLAN);
+    now.program!.workouts[3]!.workout.exercises[0]!.notes = "Finish with a box jump.";
+    now.goals = [{ id: "g", label: "Train 3 days, skip none", kind: "workout" }];
+    now.program!.workouts = [now.program!.workouts[3]!];
+    now.program!.benchmarks = [now.program!.benchmarks[1]!];
+    const r = refitPlan(now, { ...SAFETY, injuries: ["ankle"] });
+    expect(r.changes).toEqual(["Leg Day: the note on Bodyweight Squats is taken off."]);
+    expect(r.program!.workouts[0]!.workout.exercises[0]).toMatchObject({ name: "Bodyweight Squats", sets: [{ reps: 20 }] });
+    expect(r.program!.workouts[0]!.workout.exercises[0]!.notes).toBeUndefined();
+    expect(r.goals).toBe(now.goals);
+  });
+
+  it("does not offer a hip the hip thrust's own movement (nit 2)", () => {
+    const names = refit(["hip"]).program!.workouts.flatMap((pw) => pw.workout.exercises.map((e) => e.name));
+    expect(names).not.toContain("Glute Bridge");
+    expect(names).not.toContain("Bodyweight Squats");
   });
 
   it("moves the target to the new movement and keeps the other one's results", () => {

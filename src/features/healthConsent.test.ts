@@ -14,10 +14,19 @@ let failWrites = false;
 let failPath: string | null = null;
 /** Every write that landed, in order: the file and what it held. */
 const writes: Array<{ path: string; value: string }> = [];
+/** How many reads of a file fail from here on. */
+let failReads = 0;
 /** While set, every write waits for it, as an OPFS write waits for close(). */
 let heldWrites: Promise<void> | null = null;
 
 vi.mock("../bridge/vfs", () => ({
+  readText: async (path: string): Promise<string | null> => {
+    if (failReads > 0) {
+      failReads--;
+      throw new Error("vfs down");
+    }
+    return files.get(path) ?? null;
+  },
   readJson: async <T,>(path: string, fallback: T): Promise<T> => {
     const raw = files.get(path);
     if (raw === undefined) return fallback;
@@ -48,6 +57,7 @@ beforeEach(() => {
   files.clear();
   failWrites = false;
   failPath = null;
+  failReads = 0;
   writes.length = 0;
   heldWrites = null;
 });
@@ -360,6 +370,44 @@ describe("a Chat agreement left on file without the agreement to keep health dat
     expect(await (await freshSession()).loadHealthConsent()).toBe(false);
     expect(files.get(CHAT)).toBe(refused);
     expect(reports).toEqual([]);
+  });
+
+  // Bug hunt D8: one failed read showed the agreement screen and withdrew Chat.
+  it("is not withdrawn by a read that failed, which is tried again", async () => {
+    files.set(HEALTH, healthAgreed);
+    files.set(CHAT, chatAgreed);
+    failReads = 1;
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(true);
+    expect(files.get(CHAT)).toBe(chatAgreed);
+    expect(reports).toEqual([]);
+  });
+
+  it("nor by one that goes on failing: the screen says so, and agreeing there leaves both answers as they are", async () => {
+    files.set(HEALTH, healthAgreed);
+    files.set(CHAT, chatAgreed);
+    failReads = 3;
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(false);
+    expect(c.agreementBefore()).toBe("unread");
+    expect(await c.healthConsentOnFile()).toBe(true);
+    expect(await c.recordHealthConsent()).toBe(true);
+    expect(c.healthConsentGranted()).toBe(true);
+    expect(files.get(HEALTH)).toBe(healthAgreed);
+    expect(files.get(CHAT)).toBe(chatAgreed);
+    expect(reports).toEqual([]);
+  });
+
+  it("a failed read later in the session does not put the person out", async () => {
+    files.set(HEALTH, healthAgreed);
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(true);
+    failReads = 3;
+    expect(await c.loadHealthConsent()).toBe(true);
+    failReads = 1;
+    expect(await c.healthAgreementGone()).toBe(false);
+    files.set(HEALTH, "null");
+    expect(await c.healthAgreementGone()).toBe(true);
   });
 
   it("after a withdrawal whose Chat write failed, is cleared by the next session", async () => {

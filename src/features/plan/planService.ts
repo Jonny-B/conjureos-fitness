@@ -28,8 +28,8 @@ import { DEFAULT_PROFILE } from "../../types";
 import { getRepository } from "../../data/repository";
 import { persist, persistTellingOnce } from "../../data/saveFailure";
 import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
-import { newId } from "../../data/id";
-import { measureSession, recordBenchmarkResult } from "./program";
+import { trainingSessions } from "../workoutHistory";
+import { recordBenchmarkResult, recordKnownResults } from "./program";
 import {
   SESSION_LIMIT,
   adjustPlan,
@@ -40,12 +40,12 @@ import {
 } from "./analyze";
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
-import { refitPlan } from "./refit";
+import { refitPlan, ruledOutIn } from "./refit";
+import { planChanges, programChanges } from "./whatChanged";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { isAssumedWeight, latestWeightKg } from "../calories";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
-import { todayISO } from "../diary";
 import { fmtWeight } from "../units";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 
@@ -135,8 +135,10 @@ export interface CommitResult {
  * the wizard's `PlanFields` already convert display→kg before we get here.
  */
 export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+  const stats = (["age", "sex", "heightCm", "weightKg"] as const).filter((k) => b[k] != null || base.given?.includes(k));
   return {
     ...base,
+    given: stats,
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: b.weightKg ?? base.weightKg,
@@ -185,6 +187,15 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
+/** Save the safety answers of the plan as stored now. */
+export async function saveSafety(seen: Plan, safety: SafetyIntake): Promise<Plan | null> {
+  const plan = await storedPlan(seen);
+  if (plan?.id !== seen.id) return plan;
+  const next: Plan = { ...plan, safety, safetyAsked: true };
+  await persist("your answer", (await getRepository()).savePlan(next));
+  return next;
+}
+
 /** Persist a program edit. (ProgramEditor validates before calling this.) */
 export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<Plan> {
   const next: Plan = { ...plan, program };
@@ -203,6 +214,7 @@ export interface PlanPatch {
   daysPerWeek?: number;
   /** The safety answers as they are now. The plan is checked against them. */
   safety?: SafetyIntake;
+  safetyAsked?: boolean;
   program?: WorkoutProgram;
   goals?: PlanGoal[];
   targets?: PlanTargets;
@@ -211,7 +223,7 @@ export interface PlanPatch {
   durationWeeks?: number;
 }
 
-const PLAN_ARCHIVE_PATH = "plan-archive.json";
+export const PLAN_ARCHIVE_PATH = "plan-archive.json";
 
 /**
  * Archive the outgoing plan so history/insight survives a "start a new plan"
@@ -315,10 +327,26 @@ export async function modifyPlanInPlace(
   const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch, ...fitted },
+    { targets, ...patch, ...fitted, safetyAsked: plan.safetyAsked || patch.safety != null },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };
+}
+
+/**
+ * The person's OK to what `ruledOutIn` found. Saves exactly the changes they
+ * read (`said`): when the stored plan is another one by now, nothing is saved
+ * and that plan comes back, to be looked at afresh.
+ */
+export async function fitPlanToSafety(seen: Plan, said: readonly string[]): Promise<Plan | null> {
+  const plan = await storedPlan(seen);
+  if (!plan || plan.id !== seen.id) return plan;
+  const { changes, ...fitted } = refitPlan(plan, plan.safety);
+  if (changes.length === 0 || changes.join("\n") !== said.join("\n")) return plan;
+  const next: Plan = { ...plan, ...fitted };
+  const repo = await getRepository();
+  await persist("your plan", repo.savePlan(next));
+  return next;
 }
 
 /** Drop the active plan. */
@@ -360,17 +388,7 @@ export async function recordSessionAndAdapt(
   if (opts?.programWorkoutId) {
     program = setWorkoutDone(program, opts.programWorkoutId, true, session.completedAt);
   }
-  let baselineJustSet = false;
-  if (measuresBenchmark) {
-    const before = program;
-    program = recordBenchmarkResult(before, session);
-    // A benchmark whose baseline flipped null → value this fold-in means the
-    // user just did their first assessment — time to calibrate the program.
-    // (recordBenchmarkResult preserves benchmark order, so indexes align.)
-    baselineJustSet = before.benchmarks.some(
-      (b, i) => b.baseline == null && program.benchmarks[i]?.baseline != null,
-    );
-  }
+  if (measuresBenchmark) program = sizeToFirstResults(program, recordBenchmarkResult(program, session));
 
   const next: Plan = program === plan.program ? plan : { ...plan, program };
   if (next !== plan) {
@@ -378,26 +396,67 @@ export async function recordSessionAndAdapt(
     opts?.onSaved?.(next);
     if (!saved) return next;
   }
+  return adapt(next, collecting);
+}
 
+/** Marks the workouts as due to be sized when `after` holds a benchmark's first result. */
+function sizeToFirstResults(before: WorkoutProgram, after: WorkoutProgram): WorkoutProgram {
+  const first = after.benchmarks.some((b, i) => b.baseline != null && before.benchmarks[i]?.baseline == null);
+  return first ? { ...after, calibrationDue: true } : after;
+}
+
+/** The AI's turn after a save: sizing the workouts to a first result when that is
+ *  due, else the periodic pass when enough workouts went by. */
+async function adapt(plan: Plan, collecting: number): Promise<Plan | null> {
+  const program = plan.program;
+  // What the person's injuries rule out waits for their OK on the Plan tab.
+  if (!program || ruledOutIn(plan)) return plan;
+  if (program.calibrationDue) return calibrateIfDue(plan);
   const readAt = new Date().toISOString();
-  const sessions = await repo.listWorkoutSessions(SESSION_LIMIT).catch(() => [] as WorkoutSession[]);
-  // Benchmark-first: the assessment just set the baselines, so tune the
-  // provisional workouts to the measured capacity before the periodic loop.
-  if (!baselineJustSet && !shouldAnalyze(next, sessions)) return next;
+  const sessions = await trainingSessions(SESSION_LIMIT);
+  if (!shouldAnalyze(plan, sessions)) return plan;
   // Feed the coach's memory of the user (stated dislikes/constraints + recent
   // reflections) into the program engine so adaptation honors their feedback.
-  const prefs = await coachPreferences();
-  const adj = await (baselineJustSet ? calibrateToBenchmark : analyzeRecent)(program, sessions, prefs);
-  if (!stillCollecting(collecting)) return next;
-
-  const current = await storedPlan(next);
-  if (current?.id !== next.id || !current.program) return current;
-  let result = current.program;
-  if (adj && sameWork(result, program)) result = adjustPlan(current, adj).program ?? result;
+  const adj = await analyzeRecent(program, sessions, await coachPreferences());
   // The pass counts even when it changed nothing, so the next one waits its turn.
-  if (!baselineJustSet) result = { ...result, analysisCursor: sessions.length, analyzedAt: readAt };
-  if (result === current.program) return current;
-  const adapted: Plan = { ...current, program: result };
+  return applyPass(plan, adj, { analysisCursor: sessions.length, analyzedAt: readAt }, collecting);
+}
+
+let calibrating: Promise<Plan | null> | null = null;
+
+/**
+ * Benchmark-first: the first results set the baselines, so the provisional
+ * workouts are tuned to them. The plan carries that it is due until it is done,
+ * so closing the app in between only puts it off to the next open.
+ */
+export function calibrateIfDue(plan: Plan): Promise<Plan | null> {
+  const program = plan.program;
+  if (!program?.calibrationDue || ruledOutIn(plan)) return Promise.resolve(plan);
+  const collecting = healthConsentGeneration();
+  calibrating ??= (async () => {
+    const sessions = await trainingSessions(SESSION_LIMIT);
+    const adj = await calibrateToBenchmark(program, sessions, await coachPreferences());
+    return adj ? applyPass(plan, adj, { calibrationDue: undefined }, collecting) : storedPlan(plan);
+  })().finally(() => {
+    calibrating = null;
+  });
+  return calibrating;
+}
+
+/** Put what the AI answered about `seen` on the plan as it is stored by now, with
+ *  `mark`. Workouts changed meanwhile are left alone. */
+async function applyPass(
+  seen: Plan,
+  adj: PlanAdjustment | null,
+  mark: Partial<WorkoutProgram>,
+  collecting: number,
+): Promise<Plan | null> {
+  if (!stillCollecting(collecting)) return seen;
+  const current = await storedPlan(seen);
+  if (current?.id !== seen.id || !current.program || !seen.program) return current;
+  const adjusted = adj && sameWork(current.program, seen.program) ? adjustPlan(current, adj).program : null;
+  const adapted: Plan = { ...current, program: { ...(adjusted ?? current.program), ...mark } };
+  const repo = await getRepository();
   await persist("your plan", repo.savePlan(adapted));
   return adapted;
 }
@@ -414,15 +473,38 @@ export async function toggleWorkoutDone(plan: Plan, programWorkoutId: string, do
   return next;
 }
 
+let starting: { planId: string; done: Promise<Plan | null> } | null = null;
+
+/** The next group of this plan being written right now, if it is: leaving the Plan
+ *  tab does not stop it, and coming back must not write (and pay for) another. */
+export function nextGroupUnderway(planId: string | undefined): Promise<Plan | null> | null {
+  return starting && starting.planId === planId ? starting.done : null;
+}
+
 /** Advance to the next group (generating it when needed) and persist. The next
  *  group's progression is shaped by recorded stats AND the coach's memory of the
  *  user's feedback/preferences. */
-export async function startNextGroup(plan: Plan): Promise<Plan | null> {
+export function startNextGroup(plan: Plan): Promise<Plan | null> {
+  // What the person's injuries rule out is not copied on.
+  if (ruledOutIn(plan)) return Promise.resolve(plan);
+  const underway = nextGroupUnderway(plan.id);
+  if (underway) return underway;
+  const mine = {
+    planId: plan.id,
+    done: writeNextGroup(plan).finally(() => {
+      if (starting === mine) starting = null;
+    }),
+  };
+  starting = mine;
+  return mine.done;
+}
+
+async function writeNextGroup(plan: Plan): Promise<Plan | null> {
   // A group built from an answer that lands after consent to keep health data
   // was withdrawn is not saved (ConjureOS #1163).
   const collecting = healthConsentGeneration();
   const repo = await getRepository();
-  const sessions = await repo.listWorkoutSessions(SESSION_LIMIT).catch(() => [] as WorkoutSession[]);
+  const sessions = await trainingSessions(SESSION_LIMIT);
   let stored = plan as Plan | null;
   const next = await advanceToNextGroup(plan, sessions, await coachPreferences(), async () => {
     stored = await storedPlan(plan);
@@ -461,11 +543,15 @@ const weeksBetweenIso = (start: string, end: string): number => {
 };
 
 /** What became of a change the coach was told to make: the plan as saved, or
- *  null when nothing changed, and what could not be done, in plain words. */
+ *  null when nothing changed, and what was and was not done, in plain words. */
 export interface CoachChangeResult {
   plan: Plan | null;
+  /** Each thing that changed (plan/whatChanged.ts). */
+  done: string[];
   notDone: string[];
 }
+
+const nothingDone = (...notDone: string[]): CoachChangeResult => ({ plan: null, done: [], notDone });
 
 const PLAN_GONE = "That plan is no longer the one you are on.";
 
@@ -481,10 +567,10 @@ export async function applyCoachPlanChange(
   goals: Goals,
   change: CoachPlanChange,
 ): Promise<CoachChangeResult> {
-  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
+  if (!seen) return nothingDone("You have no plan yet.");
   const repo = await getRepository();
   const plan = await storedPlan(seen);
-  if (plan?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  if (plan?.id !== seen.id) return nothingDone(PLAN_GONE);
   const profile = (await repo.getProfile().catch(() => null)) ?? seenProfile;
   let nextProfile = profile;
   const patch: PlanPatch = {};
@@ -524,9 +610,10 @@ export async function applyCoachPlanChange(
     }
   }
 
-  if (Object.keys(patch).length === 0 && nextProfile === profile) return { plan: null, notDone };
+  if (Object.keys(patch).length === 0 && nextProfile === profile) return nothingDone(...notDone);
   const { plan: next } = await updatePlan(plan, patch, { currentGoals: goals });
-  return { plan: next, notDone };
+  const done = planChanges({ plan, profile }, { plan: next, profile: nextProfile });
+  return { plan: next, done, notDone };
 }
 
 /**
@@ -535,14 +622,17 @@ export async function applyCoachPlanChange(
  * Workouts or targets changed since then are left alone.
  */
 export async function applyCoachAdjustment(seen: Plan | null, adj: PlanAdjustment): Promise<CoachChangeResult> {
-  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
+  if (!seen) return nothingDone("You have no plan yet.");
   const current = await storedPlan(seen);
-  if (current?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  if (current?.id !== seen.id) return nothingDone(PLAN_GONE);
   if (seen.program && current.program && !sameWork(seen.program, current.program)) {
-    return { plan: null, notDone: ["Your workouts changed while this was being worked out, so they were left as they are."] };
+    return nothingDone("Your workouts changed while this was being worked out, so they were left as they are.");
   }
   const { program, notDone } = adjustPlan(current, adj);
-  return { plan: program ? await saveProgram(current, program) : null, notDone };
+  if (!program || !current.program) return nothingDone(...notDone);
+  const profile = await (await getRepository()).getProfile().catch(() => null);
+  const done = programChanges(current.program, program, profile?.units ?? "metric");
+  return { plan: await saveProgram(current, program), done, notDone };
 }
 
 /** One manually-entered benchmark result: the Benchmark id + the value in the
@@ -553,12 +643,10 @@ export interface ManualBenchmarkEntry {
 }
 
 /**
- * Record an evaluation's results WITHOUT running the workout — an experienced
- * lifter often already knows their numbers. Builds a synthetic session carrying
- * each entered value in the shape `measureSession` reads (strength values as a
- * recorded set on the benchmark's exercise key; run/ride results as a cardio
- * block), then routes it through the exact same fold-in + calibration path a
- * performed assessment takes, checking the evaluation workout off its group.
+ * Record an evaluation's results WITHOUT running the workout: an experienced
+ * lifter often already knows their numbers. They go on the benchmarks and check
+ * the evaluation off its group, and the workouts are sized to them like after a
+ * test. No workout is saved: nobody trained (bug hunt D8 L10).
  */
 export async function recordManualBenchmarkEntry(
   plan: Plan,
@@ -566,58 +654,15 @@ export async function recordManualBenchmarkEntry(
   entries: ManualBenchmarkEntry[],
   onSaved?: (plan: Plan) => void,
 ): Promise<Plan | null> {
-  const program = plan.program;
-  if (!program || entries.length === 0) return plan;
-  const now = new Date().toISOString();
-  const stamp = { startedAt: now, completedAt: now };
-
-  const byExercise: NonNullable<WorkoutSession["byExercise"]> = [];
-  let cardio: WorkoutSession["cardio"];
-  const benchmarkIds: string[] = [];
-
-  for (const e of entries) {
-    const b = program.benchmarks.find((x) => x.id === e.benchmarkId);
-    if (!b || !Number.isFinite(e.value) || e.value <= 0) continue;
-    benchmarkIds.push(b.id);
-    if (b.metric === "distanceKm") {
-      cardio = { distanceKm: e.value, durationSec: cardio?.durationSec ?? 0, source: "manual" };
-    } else if (b.metric === "durationSec" && isCardioBenchmark(b.exerciseKey)) {
-      cardio = { distanceKm: cardio?.distanceKm ?? 0, durationSec: e.value, source: "manual" };
-    } else {
-      const set =
-        b.metric === "weightKg"
-          ? { weightKg: e.value, ...stamp }
-          : b.metric === "durationSec"
-            ? { durationSec: Math.round(e.value), ...stamp }
-            : { reps: Math.round(e.value), ...stamp };
-      byExercise.push({ exerciseKey: b.exerciseKey, name: b.name, sets: [set] });
-    }
-  }
-  if (benchmarkIds.length === 0) return plan;
-
-  const session: WorkoutSession = {
-    id: newId(),
-    date: todayISO(),
-    planned: [],
-    actual: [],
-    reprompts: [],
-    ...(byExercise.length ? { byExercise } : {}),
-    ...(cardio ? { cardio } : {}),
-    benchmarkIds,
-    completedAt: now,
-  };
-  // Sanity: every entered benchmark must actually be measurable off this
-  // session; drop silently-unmeasurable ones rather than recording a no-op.
-  const measurable = program.benchmarks.some(
-    (b) => benchmarkIds.includes(b.id) && measureSession(b, session) != null,
-  );
-  if (!measurable) return plan;
-
-  return recordSessionAndAdapt(plan, session, { programWorkoutId, onSaved });
-}
-
-/** Heuristic: a benchmark keyed to a run/ride/row-style movement records its
- *  time as a cardio result rather than a timed strength set. */
-function isCardioBenchmark(exerciseKey: string): boolean {
-  return /\b(run|jog|sprint|bike|cycle|cycling|row|rowing|swim|walk|ruck)\b/.test(exerciseKey);
+  if (!plan.program) return plan;
+  const collecting = healthConsentGeneration();
+  const at = new Date().toISOString();
+  const known = recordKnownResults(plan.program, new Map(entries.map((e) => [e.benchmarkId, e.value])), at);
+  if (known === plan.program) return plan;
+  const program = sizeToFirstResults(plan.program, setWorkoutDone(known, programWorkoutId, true, at));
+  const next: Plan = { ...plan, program };
+  const repo = await getRepository();
+  const saved = await persist("your plan", repo.savePlan(next));
+  onSaved?.(next);
+  return saved && program.calibrationDue ? adapt(next, collecting) : next;
 }

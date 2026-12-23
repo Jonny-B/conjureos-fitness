@@ -32,6 +32,21 @@ describe("isExerciseExcluded", () => {
     ["Hopping", "ankle"],
     ["Skull Crushers", "elbow"],
     ["Triceps Extensions", "elbow"],
+    // Words between (nit 2).
+    ["Overhead Dumbbell Press", "shoulder"],
+    ["Shoulder Machine Press", "shoulder"],
+    ["Side Dumbbell Raises", "shoulder"],
+    ["Upright Barbell Row", "lower_back"],
+    ["Tricep Rope Extension", "elbow"],
+    // A run by another name.
+    ["Treadmill Intervals", "ankle"],
+    ["Couch to 5K", "ankle"],
+    ["10k tempo", "ankle"],
+    ["Half Marathon Pace", "ankle"],
+    // A skip that is one.
+    ["Skip rope", "ankle"],
+    ["Skipping, 5 minutes", "ankle"],
+    ["B Skips", "ankle"],
   ])("%s is out for a %s injury", (name, region) => {
     expect(isExerciseExcluded(name, [region])).toBe(true);
   });
@@ -44,6 +59,21 @@ describe("isExerciseExcluded", () => {
     ["Sit Upright Breathing", "lower_back"],
     ["Seated Dumbbell Press", "lower_back"],
     ["Bird Dog", "shoulder"],
+    ["Side Lying Leg Raise", "shoulder"],
+    ["Shoulder-Width Bench Press", "shoulder"],
+    ["Treadmill Walk", "ankle"],
+    ["5K row", "ankle"],
+    ["10k bike ride", "ankle"],
+    // Plain words, not a movement (nit 3).
+    ["Train 3 days, skip none", "ankle"],
+    ["Never skip a Monday", "ankle"],
+    ["Don’t skip the warm-up", "ankle"],
+    ["Run through my stretches", "ankle"],
+    ["Stay strong in the long run", "ankle"],
+    ["Work out 3 days in a row", "lower_back"],
+    ["Clean eating on training days", "shoulder"],
+    ["Jump-start my mornings", "knee"],
+    ["Dip into my mobility routine", "elbow"],
   ])("%s is fine for a %s injury", (name, region) => {
     expect(isExerciseExcluded(name, [region])).toBe(false);
   });
