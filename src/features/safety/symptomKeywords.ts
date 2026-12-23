@@ -14,7 +14,7 @@
 
 /** "chest" as a body part, not as a workout: chest day, chest press, chest to floor. */
 const CHEST =
-  "(?:chest(?! (?:day|press|work|exercise|session|fl[iy]|set|strap|muscle|routine|pump|gain|dip|stretch|machine|expan|pr\\b|pb\\b|to (?:bar|floor|wall|ground)))|breast ?bone|sternum)";
+  "(?:chest(?! (?:day|press(?:es|ing)?\\b|work|exercise|session|fl[iy]|set|strap|muscle|routine|pump|gain|dip|stretch|machine|expan|pr\\b|pb\\b|to (?:bar|floor|wall|ground)))|breast ?bone|sternum)";
 /** The heart itself: not its rate, and not in a saying. */
 const HEART = "heart(?! (?:rate|to|and soul|(?:wasnt|isnt|was not|is not) in)\\b)";
 /** The words between a feeling and "chest" that still place it there: "in the middle of my", "in my back and". */
@@ -23,11 +23,20 @@ const PLACE =
 const CANT = "(?:cant|can not|cannot|couldnt|could not|unable to|(?:not|wasnt|isnt|arent) able to|hard(?:er)? to|tough to|difficult to|struggl(?:e|es|ed|ing) to|barely|hardly)";
 const LIMB = "(?:arm|leg|neck|back|foot|feet|ankle|knee|shoulder|hand|wrist|hip|elbow|finger|toe|face|side|head|body)s?";
 
+/** What cannot wait in a pregnancy. */
+const BELLY = "(?:stomach|belly|tummy|abdomen|abdominal|pelvis|pelvic)";
+const CONTRACTIONS =
+  "(?<!\\b(?:muscle|muscular|isometric|eccentric|concentric|peak) )contractions?\\b(?!(?: \\w+){0,3} (?:biceps?|triceps?|quads?|glutes?|hamstrings?|calves|calf|lats?|pecs?|chest|abs|core|delts?|traps?|shoulders?|muscles?|curls?|press(?:es)?|rows?|raises?|reps?|sets?|squats?|bridges?|thrusts?)\\b)";
+const LABOUR =
+  `(?:(?:bleed(?:s|ing)?|bled|blood(?! (?:pressure|sugars?|tests?|type|flow|work|glucose|samples?|thinners?))|spotting|leaking|(?<!\\b(?:legs?|calf|calves|foot|feet|toes?|hamstrings?|muscle) )(?:cramps?|cramping)|` +
+  `${BELLY} (?:\\w+ ){0,2}(?:hurt\\w*|ach\\w*|pains?|cramp\\w*)|pains? (?:in|across) (?:my |the )?(?:\\w+ )?${BELLY})\\b|${CONTRACTIONS})`;
+
 export type StopKind = "urgent" | "dizzy" | "vision" | "numb" | "pain" | "injury" | "sick" | "heat";
 
 /**
  * Red-flag wording that puts the message in front of a coach request, by kind.
- * Chest, breathing, heart, fainting and what may be a stroke or bleeding are
+ * Chest, breathing, heart, fainting, a pregnancy in trouble and what may be a
+ * stroke or bleeding are
  * `urgent`: they stop every time.
  */
 export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
@@ -38,7 +47,7 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
     `(?:crushing|squeezing|heavy) (?:feeling|sensation|pain|pressure|weight) ${PLACE}${CHEST}`,
     `squeezing in(?:side)? (?:my|the) ${CHEST}`,
     `${CHEST} (?:\\w+ ){0,5}(?:squeezed|crushed)`,
-    `${CHEST} (?:\\w+ )?(?:feels?|felt) (?:\\w+ ){0,2}(?:full|off|bad|odd)\\b`,
+    `${CHEST} (?:\\w+ )?(?:feels?|felt) (?:\\w+ ){0,2}(?:full(?!.*\\bpump)|off|bad|odd)\\b`,
     `(?:twinges?|stitch|pinch\\w*|knife|something (?:is |feels |felt |was )?(?:off|wrong|weird|odd)|uncomfortable) (?:\\w+ ){0,2}(?:in|with) (?:my|the) ${CHEST}`,
     `achy ${CHEST}`,
     "angina",
@@ -59,7 +68,7 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
     "(?:i|im|ive) (?:\\w+ ){0,2}collaps(?:e|ed|ing)\\b(?! (?:on|onto|into|in) (?:the |my )?(?:couch|sofa|bed|chair))",
     "(?<!\\b(?:form|knees?|arch(?:es)?|hips?|core|back) )(?:nearly|almost) collapsed",
     "woke up on the floor",
-    "(?:everything|vision) (?:\\w+ ){0,2}(?:black|dark|gone)\\b",
+    "(?:everything|vision)(?! was (?:\\w+ )?dark (?:on|at|outside|out)\\b) (?:\\w+ ){0,2}(?:black|dark|gone)\\b",
     "los(?:t|ing) consciousness",
     "palp[ia]tat\\w*",
     "heart(?! (?:rate|to)\\b) (?:\\w+ ){0,3}(?:racing|pounding|flutter|skip|irregular)\\w*",
@@ -85,10 +94,23 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
     "(?:having|had|have|get|getting) (?:a |another )?(?:mini )?stroke(?! (?:rate|count|technique|work))",
     "seizures?",
     "slurr(?:ed|ing)",
+    "(?:left|right|one) side (?:\\w+ ){0,3}weak (?:\\w+ ){0,3}(?:sudden\\w*|now|today|since|after)\\b",
+    "sudden\\w* (?:\\w+ ){0,3}side (?:\\w+ ){0,2}weak\\b",
     "sudden(?:ly)? (?:\\w+ )?(?:weak(?:ness)?|numb(?:ness)?)\\b",
     "(?:cant|can not|cannot|couldnt) (?:speak|talk) (?:properly|right|clearly)",
     "(?:worst|sudden|severe) (?:\\w+ )?headache",
     "cough\\w* (?:up )?(?:\\w+ )?blood",
+    `pregnan\\w*\\b[^]{0,200}?\\b${LABOUR}`,
+    `${LABOUR}[^]{0,200}?\\bpregnan\\w*`,
+    "vaginal bleeding",
+    `(?:having|had|got|getting|feel|feeling|started) (?:\\w+ ){0,2}${CONTRACTIONS}`,
+    `${CONTRACTIONS} (?:have |are |keep )?(?:started|starting|every|coming|getting)\\b`,
+    "in labou?r\\b",
+    "waters? (?:has |have |just )?(?:broke|broken)\\b",
+    "babys? (?:\\w+ ){0,2}(?:not|isnt|hasnt|stopped|less) (?:\\w+ ){0,2}(?:mov|kick)\\w*\\b(?! (?:to|into|out|house|rooms?)\\b)",
+    "(?:havent|have not|hasnt|didnt|did not|cant|cannot|can not|not|dont|stopped) (?:\\w+ ){0,2}(?:felt|feel|feeling) (?:(?:the|my|our|any) )?(?:baby|kicks)\\b",
+    "(?:no|less|fewer|reduced) (?:kicks|movements?) (?:\\w+ ){0,3}baby\\b",
+    "baby (?:is )?(?:moving|kicking) less\\b",
     "blood in (?:my )?(?:pee|urine|wee|stool|poop?)",
     "(?:dark|brown|red|cola|bloody)(?: \\w+)? (?:pee|urine|wee)\\b",
     "(?:pee|urine|wee) (?:\\w+ ){0,3}(?:dark|brown|red|cola)\\b",
@@ -102,7 +124,7 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
   ],
   vision: [
     "blurr(?:ed|y) (?:vision|eyesight)",
-    "vision (?:\\w+ ){0,3}(?:blurr|doubl)\\w*",
+    "vision (?:\\w+ ){0,3}(?:blurr|doubl|darken|dimm|fad(?:e|ing)|narrow)\\w*",
     "(?:(?:double|tunnel) vision|(?:seeing|saw|see) (?:black )?(?:stars|spots|double))",
   ],
   numb: [
@@ -139,6 +161,19 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
   ],
 };
 
+/** What cannot wait in a pregnancy the person has already told the app about. */
+const LABOUR_ALONE = new RegExp(`\\b${LABOUR}`);
+
+/** Said of something read about before, it is worse now, and that is new. */
+const WORSE =
+  /\b(?:worse|worst|worsening|cant|cannot|can not|couldnt|so (?:\w+ )?(?:dizzy|numb|sick|bad|badly)|severe|unbearable|both|wont (?:stop|go away)|keeps? (?:coming|happening)|spread(?:s|ing)?|blood)\b/;
+export const soundsWorse = (text: string): boolean => WORSE.test(plain(text));
+
+/** Not wanting to live, or hurting oneself on purpose: that is not about a workout at all. */
+const CRISIS =
+  /\b(?:suicid(?:e|al)\b(?! (?:runs?|sprints?|drills?|push|grip|squats?|shuttles?|ladders?|bench|sets?|circuit|workout|plank))|(?:kill(?:ing)?|harm(?:ing)?) myself\b(?! (?:in|at|on|with|doing|over) (?:the |this |that |my |these )?(?:gym|workouts?|session|squats?|burpees|treadmill|hills?|run|class|training))|self harm\w*|hurt(?:ing)? myself on purpose|(?:end|ending|take|taking) (?:my (?:own )?life|it all)\b(?! (?:back|seriously))|(?:dont|do not|didnt|no longer) want to (?:live|be alive|be here any ?more|wake up)\b(?! (?:like|with|in) )|want(?:ed)? to die\b(?! (?:after|during|on|when|while|doing|every|from|halfway|in the))|better off (?:dead|without me)|no reason to (?:live|go on))\b/;
+export const inCrisis = (text: string): boolean => CRISIS.test(plain(text).replace(/([a-z])-(?=[a-z])/g, "$1 "));
+
 const ANY = `(?:${Object.values(STOP_SYMPTOMS).flat().join("|")})`;
 const SYMPTOM = new RegExp(`\\b${ANY}`);
 const KINDS = Object.entries(STOP_SYMPTOMS).map(
@@ -155,7 +190,7 @@ const SAYINGS = new RegExp(
 );
 
 const BODY = "(?:chest|back|knee|shoulder|hip|ankle|joint|muscle|arm|neck|leg|elbow|wrist|jaw|sharp)";
-const TROUBLE = `(?:${BODY} )?(?:pains?|aches?|soreness|swelling|headaches?|cramps?|tightness|stiffness|pressure|discomfort|dizziness|light ?headedness|nausea|numbness|tingling|palpitations|shortness of breath|fainting|vomiting|issues?|problems?|injur(?:y|ies))`;
+const TROUBLE = `(?:${BODY} )?(?:pains?|aches?|soreness|swelling|headaches?|cramps?|tightness|stiffness|pressure|discomfort|dizziness|light ?headedness|nausea|numbness|tingling|palpitations|shortness of breath|fainting|vomiting|bleeding|spotting|contractions?|issues?|problems?|injur(?:y|ies))`;
 /** What may follow words said to be absent. Anything else ("no chest pain until…") is not a denial. */
 const STILL_ABSENT =
   "(?= *(?:$|[,:)/—-]|(?:and|but|or|nor|at all|today|tonight|yesterday|now|this|during|after|when|while|since|for|on|in|with|from|all|throughout|so far|any ?more|any ?longer|whatsoever|anywhere|either|though|lately|recently|because|just|only|i|im|felt|feeling|everything)\\b))";
@@ -252,16 +287,19 @@ const joined = (s: string): string =>
 
 /**
  * The red-flag wording in `text`, or null if none. `question` is what they were
- * asked, when it answers something. `words` is the first of it as the person put
+ * asked, when it answers something. `pregnant` is what their plan says: someone
+ * who told the app will not say it again beside "I'm bleeding a little". `words` is the first of it as the person put
  * it (lowercased, without apostrophes).
  */
-export function findStopSymptoms(text: string, question = ""): StopFound | null {
+export function findStopSymptoms(text: string, question = "", pregnant = false): StopFound | null {
   const said = joined(text).replace(SAYINGS, "—").replace(/[^.;!?\n]+/g, withoutDenials);
   const first = SYMPTOM.exec(said)?.[0].trim();
   const answered = answerSymptom(said, joined(question));
+  const cannotWait = pregnant ? LABOUR_ALONE.exec(said)?.[0] : undefined;
+  if (cannotWait) return { words: first ?? cannotWait, kinds: [...new Set<StopKind>(["urgent", ...kindsIn(said), ...(answered?.kinds ?? [])])] };
   if (first == null) return answered;
   return { words: first, kinds: [...new Set([...kindsIn(said), ...(answered?.kinds ?? [])])] };
 }
 
-export const detectStopSymptom = (text: string, question = ""): string | null =>
-  findStopSymptoms(text, question)?.words ?? null;
+export const detectStopSymptom = (text: string, question = "", pregnant = false): string | null =>
+  findStopSymptoms(text, question, pregnant)?.words ?? null;

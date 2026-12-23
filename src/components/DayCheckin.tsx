@@ -8,6 +8,7 @@ import { evaluateCheckin } from "../features/coach/coach";
 import { dayQuestions } from "../features/coach/questions";
 import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../features/coach/model";
 import { CheckinReply } from "./CheckinReply";
+import { saysPregnant } from "../features/safety/intakeGate";
 import { CoachCheckinForm } from "./CoachCheckinForm";
 import { CloseIcon } from "./icons";
 import { useDialog } from "../hooks/useDialog";
@@ -137,7 +138,13 @@ export function DayCheckinSheet({
               <div className="muted small">Your coach is looking at your day…</div>
             </div>
           ) : (
-            <CoachCheckinForm questions={questions} busy={busy} onSubmit={submit} onSkip={onClose} />
+            <CoachCheckinForm
+              questions={questions}
+              busy={busy}
+              pregnant={saysPregnant(ctx?.plan)}
+              onSubmit={submit}
+              onSkip={onClose}
+            />
           )}
         </div>
       </div>

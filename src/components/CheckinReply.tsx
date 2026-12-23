@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Plan } from "../types";
 import { applyCheckinChange } from "../features/coach/coach";
+import { keepTold } from "../features/plan/droppedAnswers";
 import type { CoachAnswer, CoachOutcome } from "../features/coach/model";
 import { alsoTold, notInPlan, toldSafety, type ToldSafety } from "../features/safety/toldSafety";
 import { NotInPlan } from "./NotInPlan";
@@ -35,6 +36,12 @@ export function CheckinReply({
     answers.reduce<ToldSafety | null>((all, a) => alsoTold(all, a.scale == null ? toldSafety(a.value, a.question) : null), null),
     plan,
   );
+
+  // This screen goes at Done: the Plan tab goes on asking.
+  useEffect(() => {
+    void keepTold(plan, told).then((next) => next && onPlanChange(next));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for what was written
+  }, []);
 
   const apply = async () => {
     if (!change || busy) return;

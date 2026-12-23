@@ -633,9 +633,15 @@ export interface Plan {
   /** The person has looked at `safety` for this plan. Absent on older plans, whose
    *  answers a change could drop (plan/droppedAnswers.ts). */
   safetyAsked?: boolean;
-  /** Safety answers a past plan had that this one has not been asked about yet:
+  /** Safety answers a past plan had, or that were told to the coach, that this one has not been asked about yet:
    *  each answer is kept at once, and the asking goes on from here. */
-  safetyOpen?: Pick<SafetyIntake, "injuries" | "pregnant" | "cardiacFlag">;
+  safetyOpen?: Pick<SafetyIntake, "injuries" | "pregnant" | "cardiacFlag"> & {
+    /** Some of it was told to the coach, not had by a past plan. */
+    told?: boolean;
+  };
+  /** When `safetyAsked` or `safetyOpen` last changed. Apart from the time of the
+   *  answers: a question that comes up later takes back no answer. */
+  safetyAskedAt?: string;
   liability: LiabilityAck;
   /** ISO timestamp the plan was created. */
   createdAt: string;

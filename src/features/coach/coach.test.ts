@@ -8,12 +8,12 @@ import type { Plan } from "../../types";
 import { DEFAULT_GOALS } from "../../types";
 import { EMPTY_MEMORY, type CoachContext } from "./model";
 
-const { complete } = vi.hoisted(() => ({ complete: vi.fn<() => Promise<string>>() }));
+const { complete, host } = vi.hoisted(() => ({ complete: vi.fn<() => Promise<string>>(), host: { ai: true } }));
 // Stub only the host-dependent surface; pure helpers (extractJson) stay real.
 vi.mock("../../bridge/ai", async (orig) => ({
   ...(await orig<typeof import("../../bridge/ai")>()),
   complete,
-  isAiAvailable: () => true,
+  isAiAvailable: () => host.ai,
 }));
 // The agreement to keep health data is in force: these tests are about what
 // the feature does with the answer. features/aiAgreement.test.ts holds the gate.
@@ -305,6 +305,14 @@ describe("a check-in nobody read is not said to have been read (bug hunt D8 revi
       fromApp: true,
     });
     expect(await kept()).toEqual(["Any aches? → my knee gave way"]);
+  });
+
+  it("a ConjureOS without AI: the same words", async () => {
+    host.ai = false;
+    const out = await evaluateCheckin("day", answers, ctx).finally(() => void (host.ai = true));
+    expect(out).toEqual({ reply: "Your check-in is saved. The coach could not be reached, so it has not read it.", fromApp: true });
+    expect(await kept()).toEqual(["Any aches? → my knee gave way"]);
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it.each(["not JSON at all", '{"notes":[]}'])("an answer without a reply (%s) is no praise", async (raw) => {

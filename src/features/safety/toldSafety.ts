@@ -23,23 +23,25 @@ export interface ToldSafety {
 const PREGNANT = new RegExp(
   "\\b(?:preg(?!am)\\w+|(?:first|second|third|1st|2nd|3rd) trimester|post ?(?:partum|natal)|pre ?natal|" +
     "expecting (?:\\w+ ){0,2}(?:baby|babies|child|twins|triplets|little one)|(?:im|i am|were|we are) expecting(?= *(?:$|,| (?:in|and|soon|at)\\b))|" +
-    "(?:im|i am|were|we are) due (?:in|on|any|this|next)|my due date|with child|carrying (?:twins|triplets|a baby)|going to be a (?=m[uo]m|mother)|baby on the way|my baby is (?:\\w+ ){1,2}(?:days|weeks|months) old|" +
+    "(?:im|i am|were|we are) due (?:in|on|any|this|next)|my due date|with child|carrying (?:twins|triplets|a baby)|going to be a (?=m[uo]m|mother)|baby on the way|baby bump|have a (?:\\w+ )?newborn|my baby is (?:\\w+ ){1,2}(?:days|weeks|months) old|" +
     "\\d+ (?:weeks|wks|months) along|(?:gave|given|giving) birth|(?:had|having) (?:a|my|our|another) (?:\\w+ )?baby(?! (?:shower|sister|brother|carrots?))|" +
     "c section|ca?esarean|breast ?feeding|midwife)\\b",
   "g",
 );
+/** Long over: "I had a baby 5 years ago". */
+const LONG_AGO = /^ ?(?:\w+ ){0,3}(?:years? (?:ago|back)|last year|in (?:19|20)\d\d)\b/;
 const LOST = /\bmiscarr\w*|\bstill ?b(?:irth|orn)\b|\blost (?:the|my|our|a) (?:baby|pregnancy)\b/;
 
 const NOT_TO =
   "(?:not to (?:\\w+ )?(?:exercis|lift|run|train|work|do|push|strain|over ?do|squat|jump)\\w*|to (?:take (?:it|things) (?:easy|slow)|be careful|stop|avoid(?! (?:\\w+ )?(?:carbs?|sugar|salt|alcohol|dairy|coffee|caffeine|gluten|meat))|rest|hold off|limit|slow down)|" +
-  "no (?:\\w+ )?(?:exercise|lifting|running|training|impact|weights|gym|workouts?)|(?:shouldnt|should not|cant|cannot|must not|mustnt) (?:exercise|lift|run|train|work|do)\\b)";
+  "no (?:\\w+ )?(?:exercise|lifting|running|training|impact|weights|gym|workouts?|squat(?:s|ting)?|deadlift(?:s|ing)?|jump(?:s|ing)?|lunges?|press(?:es|ing)?|push ?ups?)|(?:shouldnt|should not|cant|cannot|must not|mustnt) (?:exercise|lift|run|train|work|do)\\b)";
 const HEART = new RegExp(
   "\\b(?:heart (?!rate (?:monitor|zone)|to )(?:\\w+ )?(?:condition|disease|problem|issue|trouble|failure|defect|murmur|surgery|attack|operation|arr?h?yth?mi?a|bypass|valve|disorder|block|meds|medication|transplant|op|thing)s?|heart (?:is|was) (?:\\w+ )?weak|irregular heart ?(?:beat|rhythm)|" +
     "(?:weak|bad|dodgy|enlarged) (?:heart|ticker)|cardiac (?:\\w+ )?(?:condition|arrest|event|patient|issue|problem|rehab|surgery|disease|history|failure)\\w*|cardiologist|" +
     "cardiomyopathy|arr?h?yth?mi\\w*|a ?fib|atrial (?:fib\\w*|flutter)|tachycardi\\w*|bradycardi\\w*|angina|pacemaker|defibrillator|(?:myo|peri|endo)carditis|coronary|aneurysm|long qt|svt|" +
     "(?:have|got|with|called) pots(?! and)|beta ?blockers?|blood thinners?|stents?|(?:high|raised|elevated) blood pressure|blood pressure (?:\\w+ ){0,3}(?:high|raised)|hypertensi\\w*|" +
     "had (?:a |my )?(?:\\w+ )?stroke(?! of)|blood clots?|dvt|(?:not|havent been|wasnt|hasnt) (?:medically )?cleared (?:to|for|by)|" +
-    "(?:i was|ive been|been) told (?:not to|no|i (?:cant|shouldnt|must not)) (?:\\w+ ){0,2}(?:exercis|lift|run|train|work|gym)\\w*|not (?:allowed|supposed) to (?:exercise|lift|run|train|work ?out)|" +
+    "(?:i was|ive been|been) told (?:not to|no|to (?:avoid|stop)|i (?:cant|shouldnt|must not)) (?:\\w+ ){0,2}(?:exercis|lift|run|train|work|gym)\\w*|not (?:allowed|supposed) to (?:exercise|lift|run|train|work ?out)|" +
     `(?:doctor|doc|dr|gp|consultant|surgeon|specialist|physician|hospital)s? (?:\\w+ ){0,4}${NOT_TO})\\b`,
   "g",
 );
@@ -77,8 +79,8 @@ const TORN =
   "injur\\w*|tor[en]|tear(?! up)|sprain\\w*|strained|broke|broken|fractur\\w*|ruptur\\w*|dislocat\\w*|surger(?:y|ies)|operation|operated|op|replacement|replaced|twisted|popped|seized up|pulled|tweaked|busted|blew|blown|wrecked|threw|" +
   "knackered|stuffed|(?:messed|screwed|fucked) up|(?:did|done|doing) my (?:\\w+ ){1,2}in|swollen|swelling|inflamed|impinge\\w*|tend[io]n(?:itis|opathy)|bursitis|arthrit\\w*|osteoarthritis|rehab\\w*|healing";
 const HURTS =
-  "hurts?|hurting|pains?|painful|aches?|aching|achy|issues?|problems?|trouble|bad(?! (?:for|on) )|dodgy|cranky|iffy|(?:gave|gives?|giving|went|goes|going) (?:out|way)|killing|(?:acting|playing) up|flar\\w*|unstable|niggl\\w*|twinge\\w*|spasm\\w*|cricked|ouch|weak|" +
-  "(?:not|isnt|doesnt feel|doesnt look) (?:\\w+ )?(?:great|good|right|ok|okay|happy|healed)|hasnt (?:\\w+ )?healed|(?:almost|nearly|mostly|half) (?:healed|recovered)|(?:is|are|was|feels?|felt) (?:\\w+ ){0,2}(?:off|weird|funny|wrong|unstable)|" +
+  "hurts?|hurting|bother\\w*|pains?|painful|aches?|aching|achy|issues?|problems?|trouble|bad(?! (?:for|on) )|dodgy|cranky|iffy|(?:gave|gives?|giving|went|goes|going) (?:out|way)|killing|(?:acting|playing) up|flar\\w*|unstable|niggl\\w*|twinge\\w*|spasm\\w*|cricked|ouch|weak|" +
+  "(?:not|isnt|doesnt feel|doesnt look) (?:\\w+ )?(?:great|good|right|ok|okay|happy|healed|100|(?:a )?hundred)|hasnt (?:\\w+ )?healed|(?:almost|nearly|mostly|half) (?:healed|recovered)|(?:is|are|was|feels?|felt) (?:\\w+ ){0,2}(?:off|weird|funny|wrong|unstable)|" +
   "cant (?:bend|straighten|move|put weight on)|strain(?! on)";
 /** Wrong only with these: people roll their shoulders and drop their hips. */
 const ALSO: Record<string, string> = { ankle: "|rolled|stubbed|dropped", wrist: "|dropped|jammed" };
@@ -179,7 +181,7 @@ const sentences = (s: string): string[] => s.split(/[.!?\n]+/).map((x) => x.trim
 function read(said: string): ToldSafety {
   const told: ToldSafety = { injuries: [], hurt: false, pregnant: false, cardiacFlag: false };
   for (const s of sentences(said)) {
-    if (!LOST.test(said) && every(PREGNANT, s).some((m) => own(s, m) && !/^ test (?:\w+ ){0,3}negative/.test(s.slice(m.index! + m[0].length)))) told.pregnant = true;
+    if (!LOST.test(said) && every(PREGNANT, s).some((m) => own(s, m) && !/^ test (?:\w+ ){0,3}negative/.test(s.slice(m.index! + m[0].length)) && !LONG_AGO.test(s.slice(m.index! + m[0].length)))) told.pregnant = true;
     if (every(HEART, s).some((m) => own(s, m))) told.cardiacFlag = true;
     for (const id of hurtRegions(s)) if (!told.injuries.includes(id)) told.injuries.push(id);
     if (every(HURT, s).some((m) => own(s, m) && !MIGHT.test(s.slice(0, m.index)) && !OVER.test(s.slice(m.index! + m[0].length)))) told.hurt = true;

@@ -115,10 +115,10 @@ describe("a workout in progress", () => {
   });
 
   it("says when a safety answer given since rules it out (D8 review 2)", async () => {
-    const plan = (pregnant: boolean) =>
+    const plan = (pregnant: boolean, injuries: string[] = []) =>
       ({
         id: "p", mode: "get_fit", durationWeeks: 4, startDate: "2026-12-14", endDate: "2027-01-10", goals: [], safetyAsked: true,
-        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries: [], activityLevel: "moderate" },
+        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries, activityLevel: "moderate" },
         liability: { acknowledged: true, acceptedAt: "2026-12-14T00:00:00Z" }, createdAt: "2026-12-14T00:00:00Z",
       }) as Plan;
     await (await getRepository()).savePlan(plan(false));
@@ -130,6 +130,13 @@ describe("a workout in progress", () => {
     await reopen(10);
     expect(text()).toContain("This does not fit your safety answers any more. Open it only to save what you did.");
     expect(button("Resume")).toBeDefined();
+    // Hurt halfway: the plan may have been put right already, the workout they are in was not (review 3 M1).
+    await (await getRepository()).savePlan(plan(false, ["ankle"]));
+    await reopen(10);
+    expect(text()).not.toContain("does not fit your safety answers");
+    await (await getRepository()).savePlan(plan(false, ["shoulder"]));
+    await reopen(10);
+    expect(text()).toContain("This does not fit your safety answers any more.");
   });
 
   it("asks before another workout takes its place", async () => {

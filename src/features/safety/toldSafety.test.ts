@@ -53,11 +53,15 @@ describe("pregnancy", () => {
     "I'm pregant",
     "pregnant",
     "is this safe if I'm pregnant?",
+    "I have a newborn and no sleep",
+    "my baby bump gets in the way of planks",
   ])("noticed: %s", (s) => expect(seen(s)).toMatch(/^pregnant/));
 
   it.each([
     "I'm not pregnant",
     "no, I'm not pregnant",
+    "I had a baby 5 years ago",
+    "I was pregnant last year",
     "I'm not pregnant or anything, just tired",
     "I am definitely not pregnant",
     "I don't think I'm pregnant",
@@ -321,4 +325,16 @@ describe("what the plan already has is not asked again", () => {
   it("without a plan there is nothing it has", () => {
     expect(notInPlan(toldSafety("I'm pregnant"), null)?.pregnant).toBe(true);
   });
+});
+
+describe("the everyday ways of saying it (review 3 S5)", () => {
+  it.each([
+    ["my knee is bothering me", "knee"],
+    ["this bothers my shoulder", "shoulder"],
+    ["my ankle is still not 100%", "ankle"],
+    ["my physio says no squats", "hurt"],
+    ["I was told to avoid heavy lifting", "heart"],
+  ])("%s", (s, what) => expect(seen(s)).toBe(what));
+
+  it.each(["the weather is not bothering me", "sorry to bother you", "my knee doesn't bother me any more"])("nothing: %s", (s) => expect(seen(s)).toBe(""));
 });

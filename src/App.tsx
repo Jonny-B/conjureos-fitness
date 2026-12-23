@@ -36,7 +36,7 @@ import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
 import { workoutSurfaceHidden } from "./features/safety/intakeGate";
-import { ruledOutIn } from "./features/plan/refit";
+import { injuryFlags } from "./features/workouts";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -692,7 +692,7 @@ export function App() {
           <UnfinishedCard
             unfinished={unfinished}
             live={run != null && isLive(unfinished)}
-            onHold={loggingOnly || !!ruledOutIn(plan)?.waiting.has(unfinished.run.programWorkoutId ?? "")}
+            onHold={loggingOnly || injuryFlags(unfinished.run.workout, plan?.safety?.injuries ?? []).length > 0}
             units={units}
             onResume={resumeRun}
             onDiscard={() => askDiscard()}
@@ -741,6 +741,7 @@ export function App() {
             onRun={openWorkout}
             onAskCoach={openCoach}
             onEditPlan={editPlan}
+            onChangeAnswers={openPlanAnswers}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />

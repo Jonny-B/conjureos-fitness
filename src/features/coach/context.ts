@@ -112,7 +112,7 @@ function render(x: {
       ...(x.open.cardiacFlag ? ["a heart condition, or a doctor telling them to be careful with exercise"] : []),
     ];
     lines.push(
-      `SAFETY, not answered yet: an earlier plan had ${had.join(", ")}. The Plan tab asks whether that is still so. Ask them before you suggest any exercise, and send them to the Plan tab to answer.`,
+      `SAFETY, not answered yet: ${x.open.told ? "they told you something that sounded like" : "an earlier plan had"} ${had.join(", ")}. The Plan tab asks whether that is still so. Ask them before you suggest any exercise, and send them to the Plan tab to answer.`,
     );
   }
   const ruledOut = ruledOutIn(x.plan);

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
 import type { Plan, SafetyIntake } from "../types";
 import { droppedAnswers, type DroppedAnswers } from "../features/plan/droppedAnswers";
 import { saveSafetyAnswer } from "../features/plan/planService";
+import { editCoachHistory, settleTold } from "../features/coach/thread";
 import { injuryName } from "../features/safety/injuryExclusions";
 
 interface Question {
@@ -36,8 +38,8 @@ function firstQuestion(open: DroppedAnswers | null): Question | null {
   return null;
 }
 
-/** Asks, once, about safety answers an older version may have dropped. Each
- *  answer is saved when it is tapped. */
+/** Asks about safety answers an older version may have dropped, or that were told
+ *  to the coach and are not in the plan. Each answer is saved when it is tapped. */
 export function StillTrueCard({
   plan,
   onPlanChange,
@@ -58,12 +60,15 @@ export function StillTrueCard({
   }, [plan.id, plan.safetyAsked, plan.safetyOpen]);
 
   const question = firstQuestion(open);
+  useNoDoubleTap(question?.ask ?? "");
   if (!question) return null;
 
   const answer = async (put: Question["yes"]) => {
     setBusy(true);
     try {
       const next = await saveSafetyAnswer(plan, put, question.rest);
+      // The Coach tab does not ask again what was answered here.
+      if (open?.told && !question.rest) void editCoachHistory(settleTold);
       setOpen(question.rest ?? null);
       onPlanChange(next);
     } finally {
@@ -75,8 +80,9 @@ export function StillTrueCard({
     <section className="home-card ruled-out-card" aria-label="A question about your plan">
       <h2>{question.ask}</h2>
       <p className="muted small">
-        An earlier plan had this and this one does not. The app may have dropped it when your plan was changed, so we ask
-        once.
+        {open?.told
+          ? "Your answers in the plan do not have this, and something you told your coach sounded like it. Your workouts go by your answer here, not by what you tell the coach."
+          : "An earlier plan had this and this one does not. The app may have dropped it when your plan was changed, so we ask once."}
       </p>
       <div className="unfinished-actions">
         <button className="btn" disabled={busy} onClick={() => void answer(question.yes)}>

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /** Safety answers an older version dropped when a plan was changed are asked
  *  about once, and never assumed (bug hunt D8 S6). */
-import { useState } from "react";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRepository } from "../data/repository";
 import { refitPlan } from "../features/plan/refit";
-import { button, freshDevice, mount, tap, text, unmount } from "../testing/screen";
+import { button, freshDevice, mount, settle, tap, text, unmount } from "../testing/screen";
 import { DEFAULT_GOALS, type Plan, type SafetyIntake } from "../types";
 import { PlanScreen } from "./PlanScreen";
 
@@ -30,7 +30,7 @@ function Tab({ from }: { from: Plan }) {
   return (
     <PlanScreen
       profile={null} plan={p} goals={DEFAULT_GOALS} units="metric" onPlanChange={setPlan} onRun={() => {}}
-      onAskCoach={() => {}} onEditPlan={onEdit} onEditWorkouts={() => {}} onStartPlan={() => {}}
+      onAskCoach={() => {}} onEditPlan={onEdit} onChangeAnswers={() => {}} onEditWorkouts={() => {}} onStartPlan={() => {}}
     />
   );
 }
@@ -61,10 +61,28 @@ describe("an injury the plan before had", () => {
   it("no leaves the plan as it is, and is not asked again", async () => {
     await open(plan("now"), [plan("before", { injuries: ["knee"] })]);
     await tap("No");
-    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, answeredAt }, safetyAsked: true });
+    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, answeredAt }, safetyAsked: true, safetyAskedAt: answeredAt });
     await unmount();
     await mount(<Tab from={(await stored())!} />);
     expect(text()).not.toContain(KNEE);
+  });
+
+  it("a double tap answers one question, not the next as well (review 3 S2)", async () => {
+    await open(plan("now"), [plan("before", { injuries: ["knee"], pregnant: true })]);
+    const tapAt = async () => {
+      const no = button("No")!;
+      await act(async () => {
+        no.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        no.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      });
+      await settle();
+    };
+    await new Promise((r) => setTimeout(r, 350)); // the card has been read
+    await tapAt();
+    expect(text()).toContain("Are you pregnant");
+    await tapAt();
+    expect(text()).toContain("Are you pregnant");
+    expect((await stored())!.safetyAsked).toBeUndefined();
   });
 
   it("each is asked on its own", async () => {
@@ -93,7 +111,7 @@ describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", 
     await open(plan("now"), [plan("before", had, { mode: "logging_only" })]);
     expect(text()).toContain(ask);
     await tap("Yes");
-    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...had, answeredAt }, safetyAsked: true });
+    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...had, answeredAt }, safetyAsked: true, safetyAskedAt: answeredAt });
     expect(text()).toContain("a plan without workouts");
     expect(button(/^Legs/)!.disabled).toBe(true);
     // The app is closed without going on: the answer and the wait are still there.

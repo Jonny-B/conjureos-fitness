@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CoachAnswer, CoachQuestion } from "../features/coach/model";
-import { detectStopSymptom } from "../features/safety/symptomKeywords";
+import { detectStopSymptom, inCrisis } from "../features/safety/symptomKeywords";
 import { StopNotice } from "./StopNotice";
 
 /**
@@ -16,16 +16,19 @@ export function CoachCheckinForm({
   submitLabel = "Send to coach",
   onSubmit,
   onSkip,
+  pregnant = false,
 }: {
   questions: CoachQuestion[];
   busy: boolean;
   submitLabel?: string;
   onSubmit: (answers: CoachAnswer[]) => void;
   onSkip: () => void;
+  /** Their plan says so (features/safety/symptomKeywords.ts). */
+  pregnant?: boolean;
 }) {
   const [scales, setScales] = useState<Record<string, number>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [stopped, setStopped] = useState(false);
+  const [stopped, setStopped] = useState<"stop" | "crisis" | null>(null);
 
   const collect = (): CoachAnswer[] => {
     const answers: CoachAnswer[] = [];
@@ -48,7 +51,9 @@ export function CoachCheckinForm({
 
   const submit = () => {
     const answers = collect();
-    if (answers.some((a) => a.scale == null && detectStopSymptom(a.value, a.question))) setStopped(true);
+    const written = answers.filter((a) => a.scale == null);
+    if (written.some((a) => inCrisis(a.value))) setStopped("crisis");
+    else if (written.some((a) => detectStopSymptom(a.value, a.question, pregnant))) setStopped("stop");
     else onSubmit(answers);
   };
 
@@ -88,9 +93,10 @@ export function CoachCheckinForm({
 
       {stopped ? (
         <StopNotice
-          onBack={() => setStopped(false)}
+          crisis={stopped === "crisis"}
+          onBack={() => setStopped(null)}
           onContinue={() => {
-            setStopped(false);
+            setStopped(null);
             onSubmit(collect());
           }}
         />

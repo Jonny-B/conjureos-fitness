@@ -194,11 +194,17 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
-/** The answers as given now, dated after any this device has seen, so that a
- *  slow clock does not make them the older ones (data/mergeStores.ts). */
-function answeredNow(safety: SafetyIntake, before: SafetyIntake | undefined): SafetyIntake {
-  const last = Date.parse(before?.answeredAt ?? "");
-  return { ...safety, answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString() };
+/** Now, or just after `before` when that is later: a slow clock does not make what
+ *  is said now the older (data/mergeStores.ts). */
+function laterThan(before: string | undefined): string {
+  const last = Date.parse(before ?? "");
+  return new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString();
+}
+
+/** `plan` with what is still to be asked about its safety answers. Null: nothing. */
+function withOpenAnswers(plan: Plan, open: Plan["safetyOpen"] | null): Plan {
+  const { safetyOpen: _open, safetyAsked: _asked, ...rest } = plan;
+  return { ...rest, ...(open ? { safetyOpen: open } : { safetyAsked: true }), safetyAskedAt: laterThan(plan.safetyAskedAt) };
 }
 
 /** Put one answer on the safety answers of the plan as stored now. `open` is what
@@ -210,9 +216,21 @@ export async function saveSafetyAnswer(
 ): Promise<Plan | null> {
   const plan = await storedPlan(seen);
   if (plan?.id !== seen.id) return plan;
-  const { safetyOpen: _asked, ...rest } = plan;
-  const next: Plan = { ...rest, safety: answeredNow(answer(plan.safety), plan.safety), ...(open ? { safetyOpen: open } : { safetyAsked: true }) };
+  const safety = { ...answer(plan.safety), answeredAt: laterThan(plan.safety?.answeredAt) };
+  const next: Plan = withOpenAnswers({ ...plan, safety }, open);
   await persist("your answer", (await getRepository()).savePlan(next));
+  return next;
+}
+
+/** Change what the plan as stored now still has to be asked about. Null asks nothing more. */
+export async function changeOpenAnswers(
+  seen: Plan,
+  change: (plan: Plan) => Promise<Plan["safetyOpen"] | null>,
+): Promise<Plan | null> {
+  const plan = await storedPlan(seen);
+  if (plan?.id !== seen.id) return plan;
+  const next: Plan = withOpenAnswers(plan, await change(plan));
+  await persist("your plan", (await getRepository()).savePlan(next));
   return next;
 }
 
@@ -237,7 +255,6 @@ export interface PlanPatch {
   daysPerWeek?: number;
   /** The safety answers as they are now. The plan is checked against them. */
   safety?: SafetyIntake;
-  safetyAsked?: boolean;
   program?: WorkoutProgram;
   goals?: PlanGoal[];
   targets?: PlanTargets;
@@ -327,7 +344,7 @@ function editedAnswers(stored: SafetyIntake, seen: SafetyIntake, edited: SafetyI
   const said = (s: SafetyIntake, field: (typeof SAFETY_ANSWERS)[number]) => (field === "injuries" ? [...(s?.injuries ?? [])].sort().join() : s?.[field] || false);
   const changed = SAFETY_ANSWERS.filter((field) => said(seen, field) !== said(edited, field));
   const next = { ...stored, activityLevel: edited.activityLevel, ...Object.fromEntries(changed.map((field) => [field, edited[field]])) };
-  return changed.length ? answeredNow(next, stored) : next;
+  return changed.length ? { ...next, answeredAt: laterThan(stored?.answeredAt) } : next;
 }
 
 /** What an in-place edit from the wizard may change. */
@@ -363,9 +380,12 @@ export async function modifyPlanInPlace(
   const safety = patch.safety && editedAnswers(plan.safety, (ctx.seen ?? plan).safety, patch.safety);
   // An injury they have not seen here waits for their OK (`ruledOutIn`).
   const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
+  // They went through the answers with these questions open, or never asked.
+  const open = JSON.stringify(plan.safetyOpen);
+  const asked = patch.safety && (open ? open === JSON.stringify((ctx.seen ?? plan).safetyOpen) : !plan.safetyAsked);
   const { plan: next, goals } = await updatePlan(
-    plan,
-    { targets, ...patch, ...fitted, ...(safety ? { safety } : {}), safetyAsked: plan.safetyAsked || patch.safety != null },
+    asked ? withOpenAnswers(plan, null) : plan,
+    { targets, ...patch, ...fitted, ...(safety ? { safety } : {}) },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };

@@ -214,6 +214,23 @@ describe("modifyPlanInPlace", () => {
     expect(edited.plan.program!.workouts[0]!.workout.exercises[0]!.name).toBe("Shoulder Press");
   });
 
+  it("closes the safety questions the edit was opened with, and not one that came up elsewhere since", async () => {
+    const ctx = { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } };
+    const ahead = new Date(Date.now() + 60_000).toISOString();
+    const open: Plan = { ...both, safetyOpen: { injuries: ["knee"], pregnant: false, cardiacFlag: false, told: true }, safetyAskedAt: ahead };
+    const through = (now: Plan, seen: Plan) => modifyPlanInPlace(now, cur, { safety: seen.safety }, { ...ctx, seen }).then((r) => r.plan);
+    const closed = await through(open, open);
+    expect(closed).toMatchObject({ safetyAsked: true });
+    expect(closed.safetyOpen).toBeUndefined();
+    expect(closed.safetyAskedAt! > ahead).toBe(true);
+    const since = await through(open, both);
+    expect(since.safetyOpen).toEqual(open.safetyOpen);
+    expect([since.safetyAsked, since.safetyAskedAt]).toEqual([undefined, ahead]);
+    // One that had been through them all says nothing new.
+    const asked: Plan = { ...both, safetyAsked: true };
+    expect((await through(asked, asked)).safetyAskedAt).toBeUndefined();
+  });
+
   it("leaves the calorie target null for a workouts-only plan", async () => {
     const getFit: Plan = { ...both, mode: "get_fit", targets: { dailyCalories: null } };
     const res = await modifyPlanInPlace(
