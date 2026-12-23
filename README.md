@@ -91,7 +91,8 @@ Three layers, so a contributor can run everything locally:
   `store.json`, the account's copy, and merges the two
   (`src/data/mergeStores.ts`) when the app opens, comes back to the front or
   sees the file change, and before every write, so each device ends up with what
-  the others logged. `SupabaseRepository` is kept but switched off (see Backend
+  the others logged. Without the agreement to keep health data nothing goes
+  either way but deletions. `SupabaseRepository` is kept but switched off (see Backend
   below).
 - **`src/features/`** + **`src/screens/`** — pure logic (plan and program
   generation, safety, coach, workout sequencing) and the React UI.
