@@ -1,7 +1,7 @@
 import { isAssumedWeight } from "../features/calories";
 import { useEffect, useState } from "react";
 import type { Benchmark, Goals, Plan, ProgramWorkout, Profile, WeightEntry } from "../types";
-import { DEFAULT_GOALS } from "../types";
+import { DEFAULT_GOALS, DEFAULT_PROFILE } from "../types";
 import { getRepository } from "../data/repository";
 import { todayISO } from "../features/diary";
 import { bmi } from "../features/goals";
@@ -774,7 +774,7 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
                   {changeDisplay} {weightUnit(units)} overall
                 </span>
               )}
-              {profile && !isAssumedWeight([], profile) && (
+              {profile && !isAssumedWeight([], profile) && profile.heightCm !== DEFAULT_PROFILE.heightCm && (
                 <span className="muted">
                   BMI {bmi({ ...profile, weightKg: latest?.weightKg ?? profile.weightKg })}
                 </span>

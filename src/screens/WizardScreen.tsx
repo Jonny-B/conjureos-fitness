@@ -147,7 +147,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const given = editPlan?.safety;
   // Not the numbers a profile was filled in with when none had been given.
   const stats = isAssumedWeight([], profile ?? null) ? null : profile;
-  const [age, setAge] = useState<number | undefined>(stats?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
+  const [age, setAge] = useState<number | undefined>(profile?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
   const [pregnant, setPregnant] = useState(given?.pregnant ?? false);
   const [cardiacFlag, setCardiacFlag] = useState(given?.cardiacFlag ?? false);
   const [injuries, setInjuries] = useState<Set<string>>(new Set(given?.injuries));

@@ -42,6 +42,7 @@ import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
 import { refitPlan } from "./refit";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
+import { isAssumedWeight, latestWeightKg } from "../calories";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
 import { todayISO } from "../diary";
@@ -139,6 +140,7 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: b.weightKg ?? base.weightKg,
+    ...(b.weightKg != null ? { placeholderStats: false } : {}),
     goalWeightKg: b.goalWeightKg ?? base.goalWeightKg,
     // Prefer the exact age; fall back to the age-band's representative age.
     age: b.age ?? (b.ageBand ? AGE_FOR_BAND[b.ageBand] : base.age),
@@ -166,13 +168,13 @@ export async function commitNewPlan(
   let profile = ctx.currentProfile;
   const b = ctx.body;
   if (b && (b.heightCm != null || b.weightKg != null || b.sex != null || b.age != null)) {
-    profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, b);
+    profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, b);
   }
   // ALWAYS persist a profile once a plan exists — never leave store.json.profile
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE };
+  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE, placeholderStats: true };
   await persist("your profile", repo.saveProfile(finalProfile));
   profile = finalProfile;
 
@@ -302,7 +304,7 @@ export async function modifyPlanInPlace(
   patch: PlanEdit,
   ctx: { currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
-  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, body);
+  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body);
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 
@@ -489,12 +491,13 @@ export async function applyCoachPlanChange(
 
   if (change.goalWeightKg != null && Number.isFinite(change.goalWeightKg)) {
     const gw = Math.round(clamp(change.goalWeightKg, 25, 400) * 10) / 10;
-    if (!profile) {
+    const weights = await repo.listWeights().catch(() => []);
+    if (!profile || isAssumedWeight(weights, profile)) {
       notDone.push("There is no weight for you yet to set a goal against.");
     } else if (profile.goalWeightKg === gw) {
       notDone.push(`Your goal weight is already ${fmtWeight(gw, profile.units)}.`);
     } else {
-      nextProfile = { ...profile, goalWeightKg: gw, direction: deriveDirection(profile.weightKg, gw) };
+      nextProfile = { ...profile, goalWeightKg: gw, direction: deriveDirection(latestWeightKg(weights, profile)!, gw) };
       await persist("your profile", repo.saveProfile(nextProfile));
       if (modeTracksFood(plan.mode)) patch.targets = goalsToTargets(recommendGoals(nextProfile));
     }

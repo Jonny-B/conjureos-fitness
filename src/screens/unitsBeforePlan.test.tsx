@@ -27,6 +27,7 @@ it("keeps the choice, on numbers nothing takes for the person's own", async () =
   await chooseImperial(null);
   const saved = await (await getRepository()).getProfile();
   expect(saved?.units).toBe("imperial");
+  expect(saved?.placeholderStats).toBe(true);
   expect(isAssumedWeight([], saved)).toBe(true);
 });
 
