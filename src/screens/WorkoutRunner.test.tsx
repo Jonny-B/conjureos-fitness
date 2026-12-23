@@ -60,3 +60,43 @@ describe("recording a set", () => {
     expect(button("Finish")).toBeDefined();
   });
 });
+
+describe("in pounds (bug hunt D8 F15)", () => {
+  it("shows, takes and sums pounds, and saves kilograms", async () => {
+    const onPlanChange = vi.fn();
+    await show(PRESS, { units: "imperial", onPlanChange });
+    expect(text()).toContain("2 × 10 @ 44 lb");
+    await tap("Start workout");
+    expect(text()).toContain("Weight (lb)");
+    expect(field("Weight").value).toBe("44");
+    await typeIn(field("Weight"), "135", true);
+    await tap("Plate calculator");
+    expect(text()).toContain("Per side (45 lb bar): 45");
+    await tap("Done set");
+    await typeIn(field("Weight"), "137.5", true);
+    await tap("Finish");
+    expect(text()).toContain("10 × 135 lb");
+    expect(text()).toContain("10 × 137.5 lb");
+    expect(text()).toContain("2725 lb");
+    expect(text()).not.toMatch(/\d kg/);
+    await tap("Continue");
+    await tap("Skip");
+    const [saved] = await (await getRepository()).listWorkoutSessions(5);
+    expect(saved!.byExercise![0]!.sets[0]!.weightKg).toBeCloseTo(61.235, 3);
+  });
+
+  it("suggests the next step up in pounds", async () => {
+    await show(PRESS, { units: "imperial" });
+    await tap("Start workout");
+    await typeIn(field("Weight"), "135", true);
+    await tap("Done set");
+    await tap("Finish");
+    await tap("Continue");
+    await tap("Skip");
+    await unmount();
+    await show({ ...PRESS, exercises: [{ ...PRESS.exercises[0]!, sets: [PRESS.exercises[0]!.sets[0]!] }] }, { units: "imperial" });
+    await tap("Start workout");
+    expect(text()).toContain("Last time: 10 × 44 lb");
+    expect(text()).toContain("Try 49 lb");
+  });
+});

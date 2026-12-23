@@ -5,7 +5,8 @@
  * are assumed newest-first (as `listWorkoutSessions` returns them).
  */
 
-import type { ExerciseActual, SetActual, WorkoutSession } from "../types";
+import type { ExerciseActual, Profile, SetActual, WorkoutSession } from "../types";
+import { fmtLift, fmtSeconds, liftToDisplay, liftToKg } from "./units";
 
 /** The most recent recorded set for an exercise, across prior sessions. */
 export function lastSetFor(
@@ -21,34 +22,39 @@ export function lastSetFor(
 }
 
 /** Compact "8 × 20 kg" / "12 reps" / "45s" description of a set's metrics. */
-export function formatSet(s: {
-  reps?: number | null;
-  weightKg?: number | null;
-  durationSec?: number | null;
-}): string {
-  if (s.weightKg != null && s.reps != null) return `${s.reps} × ${s.weightKg} kg`;
+export function formatSet(
+  s: {
+    reps?: number | null;
+    weightKg?: number | null;
+    durationSec?: number | null;
+  },
+  units: Profile["units"] = "metric",
+): string {
+  if (s.weightKg != null) return s.reps != null ? `${s.reps} × ${fmtLift(s.weightKg, units)}` : fmtLift(s.weightKg, units);
   if (s.reps != null) return `${s.reps} reps`;
-  if (s.durationSec != null) return `${s.durationSec}s`;
+  if (s.durationSec != null) return fmtSeconds(s.durationSec);
   return "—";
 }
 
 /**
  * A gentle progressive-overload nudge for the current set, from the last time
- * the user did this exercise. Weighted → +2.5 kg once reps are hit; bodyweight
+ * the user did this exercise. Weighted → +2.5 kg or +5 lb once reps are hit; bodyweight
  * reps → +1–2 reps. Returns undefined when there's no useful history.
  */
 export function overloadSuggestion(
   last: SetActual | undefined,
   prescribed: { reps?: number | null; weightKg?: number | null; durationSec?: number | null },
+  units: Profile["units"] = "metric",
 ): string | undefined {
   if (!last) return undefined;
   if (last.weightKg != null && last.reps != null) {
     const targetReps = prescribed.reps ?? last.reps;
-    if (last.reps >= targetReps) return `Try ${last.weightKg + 2.5} kg`;
-    return `Aim for ${targetReps} reps at ${last.weightKg} kg`;
+    const more = liftToDisplay(last.weightKg, units) + (units === "imperial" ? 5 : 2.5);
+    if (last.reps >= targetReps) return `Try ${fmtLift(liftToKg(more, units), units)}`;
+    return `Aim for ${targetReps} reps at ${fmtLift(last.weightKg, units)}`;
   }
   if (last.reps != null) return `Beat ${last.reps} — try ${last.reps + 1}`;
-  if (last.durationSec != null) return `Hold past ${last.durationSec}s`;
+  if (last.durationSec != null) return `Hold past ${fmtSeconds(last.durationSec)}`;
   return undefined;
 }
 

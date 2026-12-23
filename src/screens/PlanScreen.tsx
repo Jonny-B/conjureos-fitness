@@ -21,7 +21,7 @@ import {
   updatePlan,
   type ManualBenchmarkEntry,
 } from "../features/plan/planService";
-import { fmtClock, fmtWeight, kgToLb, kmToMi, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { fmtClock, fmtLift, fmtWeight, kmToMi, liftToKg, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
 import { pickWeightKg } from "../components/WeightCard";
@@ -510,7 +510,7 @@ function ProgramSection({
 
 /** Convert a display-units entry to the benchmark's storage value. */
 function toStorageValue(b: Benchmark, shown: number, units: Profile["units"]): number {
-  if (b.metric === "weightKg") return weightToKg(shown, units);
+  if (b.metric === "weightKg") return liftToKg(shown, units);
   if (b.metric === "distanceKm" && units === "imperial") return shown * 1.609344;
   return shown;
 }
@@ -671,7 +671,7 @@ function BenchmarkCard({ benchmark: b, units }: { benchmark: Benchmark; units: P
 /** Format a benchmark value with its unit; weight/distance respect display units. */
 function formatBenchmarkValue(v: number, b: Benchmark, units: Profile["units"]): string {
   if (b.metric === "durationSec") return v >= 60 ? fmtClock(v) : `${Math.round(v)}s`;
-  if (b.metric === "weightKg" && units === "imperial") return `${Math.round(kgToLb(v))} lb`;
+  if (b.metric === "weightKg") return fmtLift(v, units);
   if (b.metric === "distanceKm" && units === "imperial") return `${kmToMi(v).toFixed(2)} mi`;
   return `${Math.round(v * 10) / 10} ${b.unit}`;
 }

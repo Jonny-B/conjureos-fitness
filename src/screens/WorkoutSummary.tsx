@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import type { ExerciseActual, Workout, WorkoutSession } from "../types";
+import type { ExerciseActual, Profile, Workout, WorkoutSession } from "../types";
 import { getRepository } from "../data/repository";
 import { detectPRs, formatSet, summarize } from "../features/workoutHistory";
+import { fmtLift, fmtSeconds, kgToLb, weightUnit } from "../features/units";
 import { CheckIcon } from "../components/icons";
 
 interface Props {
   workout: Workout;
   byExercise: ExerciseActual[];
+  units: Profile["units"];
   /** Advance to the calorie-burn estimate step (the terminal save happens there). */
   onContinue: () => void;
   onDiscard: () => void;
@@ -17,7 +19,7 @@ interface Props {
  * exercise breakdown. Loads prior sessions itself so PRs compare against
  * history that excludes this (not-yet-saved) session.
  */
-export function WorkoutSummary({ workout, byExercise, onContinue, onDiscard }: Props) {
+export function WorkoutSummary({ workout, byExercise, units, onContinue, onDiscard }: Props) {
   const [prior, setPrior] = useState<WorkoutSession[] | null>(null);
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export function WorkoutSummary({ workout, byExercise, onContinue, onDiscard }: P
       <div className="summary-stats">
         <Stat label="Sets" value={stats.totalSets} />
         <Stat label="Reps" value={stats.totalReps} />
-        <Stat label="Volume" value={`${Math.round(stats.totalVolumeKg)} kg`} />
+        <Stat label="Volume" value={`${Math.round(units === "imperial" ? kgToLb(stats.totalVolumeKg) : stats.totalVolumeKg)} ${weightUnit(units)}`} />
         <Stat label="Time" value={`${mins} min`} />
       </div>
 
@@ -53,8 +55,12 @@ export function WorkoutSummary({ workout, byExercise, onContinue, onDiscard }: P
         <div className="summary-prs">
           {prs.map((pr) => (
             <div className="pr-badge" key={pr.exerciseKey}>
-              🏆 New PR — {pr.name}:{" "}
-              {pr.kind === "weight" ? `${pr.value} kg` : pr.kind === "hold" ? `${pr.value}s` : `${pr.value} reps`}
+              🏆 New PR, {pr.name}:{" "}
+              {pr.kind === "weight"
+                ? fmtLift(pr.value, units)
+                : pr.kind === "hold"
+                  ? fmtSeconds(pr.value)
+                  : `${pr.value} reps`}
             </div>
           ))}
         </div>
@@ -66,7 +72,7 @@ export function WorkoutSummary({ workout, byExercise, onContinue, onDiscard }: P
             <div className="summary-ex-name">{ex.name}</div>
             <div className="summary-ex-sets">
               {ex.sets.map((s, i) => (
-                <span key={i} className="summary-set">{formatSet(s)}</span>
+                <span key={i} className="summary-set">{formatSet(s, units)}</span>
               ))}
             </div>
           </li>

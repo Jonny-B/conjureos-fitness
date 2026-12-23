@@ -107,6 +107,7 @@ export function WorkoutRunner({
     return (
       <StrengthPlayer
         workout={workout}
+        units={units}
         onFinish={(byExercise, elapsedSec) => setView({ screen: "summary", byExercise, elapsedSec })}
         onCancel={onExit}
       />
@@ -119,6 +120,7 @@ export function WorkoutRunner({
       <WorkoutSummary
         workout={workout}
         byExercise={byExercise}
+        units={units}
         onContinue={() => {
           const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec);
           setView({ screen: "burn", session });
@@ -152,6 +154,7 @@ export function WorkoutRunner({
   return (
     <WorkoutOverview
       workout={workout}
+      units={units}
       isBenchmark={isBenchmark}
       onBack={onExit}
       onStart={begin}
@@ -168,10 +171,12 @@ interface ActualBucket extends ExerciseActual {
 
 function StrengthPlayer({
   workout,
+  units,
   onFinish,
   onCancel,
 }: {
   workout: Workout;
+  units: Profile["units"];
   onFinish: (byExercise: ExerciseActual[], elapsedSec: number) => void;
   onCancel: () => void;
 }) {
@@ -351,6 +356,7 @@ function StrengthPlayer({
           ) : (
             <SetRecorder
               key={index}
+              units={units}
               prescribed={{ reps: step.reps, weightKg: step.weightKg, durationSec: step.durationSec }}
               last={lastSetFor(sessions, normalizeExerciseKey(step.exerciseName))}
               value={entry}
