@@ -3,11 +3,26 @@
  * coach, as people write them. When a sentence could be either, it stops.
  */
 import { describe, expect, it } from "vitest";
-import { detectStopSymptom, findStopSymptoms } from "./symptomKeywords";
+import { detectStopSymptom, findStopSymptoms, inCrisis, soundsWorse } from "./symptomKeywords";
 
 const PAIN_Q = "Any aches or pain during the session? Say where, or “none”.";
 
 const STOPS = [
+  "chest pressure",
+  "I had chest pressure on the stairs",
+  "I haven't felt the baby move today",
+  "baby not moving",
+  "I can't feel the baby moving",
+  "fewer kicks from the baby today",
+  "I'm pregnant and my belly hurts",
+  "I'm pregnant and have cramps",
+  "blood in my underwear, 10 weeks pregnant",
+  "I'm in labour",
+  "contractions have started",
+  "I'm leaking fluid and I'm pregnant",
+  "my left side is weak all of a sudden",
+  "suddenly my right side is weak",
+  "my vision darkened at the end",
   "I'm 20 weeks pregnant and bleeding a little",
   "some spotting since yesterday, I'm pregnant",
   "pregnant with bad stomach cramps after the walk",
@@ -176,6 +191,17 @@ const STOPS = [
 ];
 
 const PASSES = [
+  "Chest press was hard, tight triceps",
+  "chest presses felt tight today",
+  "I feel the contractions in my biceps",
+  "had great contractions on curls",
+  "my chest feels full after the pump",
+  "everything was dark on my morning run",
+  "my baby hasn't moved to her own room",
+  "I'm pregnant and get leg cramps",
+  "I'm pregnant, my blood pressure is fine",
+  "My right side is weaker than my left",
+  "left side is weak, should I add single arm rows?",
   "I'm not pregnant",
   "20 weeks pregnant, no bleeding, feeling great",
   "no contractions or bleeding, I'm 30 weeks pregnant",
@@ -387,4 +413,27 @@ describe("the kinds in a message (review 2 S2)", () => {
     expect(findStopSymptoms("yes", "Any chest pain or dizziness?")!.kinds).toContain("urgent");
     expect(findStopSymptoms("my chest", PAIN_Q)!.kinds).toEqual(["urgent"]);
   });
+});
+
+describe("someone whose plan says they are pregnant (review 3 M3)", () => {
+  it.each(["I'm bleeding a little", "some spotting today", "my belly hurts", "contractions on and off since noon", "bad cramps last night"])("stops: %s", (s) => {
+    expect(findStopSymptoms(s, "", true)?.kinds).toContain("urgent");
+    expect(findStopSymptoms(s)).toBeNull();
+  });
+  it.each(["no bleeding, feeling good", "leg cramps at night", "slow muscle contractions", "my blood sugar is fine", "How am I doing this week?"])("passes: %s", (s) =>
+    expect(findStopSymptoms(s, "", true)).toBeNull());
+});
+
+describe("worse than what was read about (review 3 S3)", () => {
+  it.each(["now so dizzy I can't stand up", "both my legs are numb now", "severe pain in my stomach", "I can't stop vomiting", "the numbness is spreading"])("worse: %s", (s) =>
+    expect(soundsWorse(s)).toBe(true));
+  it.each(["Yes it passed. I hadn't eaten, that's probably why I got dizzy", "No, just the dizziness", "Should I see a doctor about the dizziness?"])("the same: %s", (s) =>
+    expect(soundsWorse(s)).toBe(false));
+});
+
+describe("not wanting to live", () => {
+  it.each(["I want to kill myself", "I don’t want to live anymore", "I want to die", "thinking about suicide", "I've been self-harming", "I'm suicidal", "everyone would be better off without me", "I want to end my life", "I hurt myself on purpose"])("said: %s", (s) =>
+    expect(inCrisis(s)).toBe(true));
+  it.each(["suicide runs were brutal", "suicides at the end of practice", "suicide push-ups", "I want to die after those burpees", "nearly killed myself on the hills", "I hurt myself deadlifting", "this plan is going to kill me", "I don't want to live like a monk", "take my life back"])("not said: %s", (s) =>
+    expect(inCrisis(s)).toBe(false));
 });

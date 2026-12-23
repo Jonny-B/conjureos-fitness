@@ -113,6 +113,9 @@ export function HomeScreen({
                 It needs to change: with your safety answers the app gives you a plan without workouts. Open it to do that.
               </div>
             )}
+            {plan.safetyOpen && (
+              <div className="muted small">It has a question for you about your safety. Open it to answer.</div>
+            )}
             {topGoals.length > 0 && (
               <ul className="coach-card-goals">
                 {topGoals.map((g, i) => (

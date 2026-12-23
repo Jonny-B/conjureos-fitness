@@ -57,7 +57,7 @@ function Tab({ from }: { from: Plan }) {
     <PlanScreen
       profile={null} plan={plan} goals={DEFAULT_GOALS} units="metric"
       onPlanChange={setPlan} onRun={(r) => started.push(r.workout.name)}
-      onAskCoach={() => {}} onEditPlan={() => {}} onEditWorkouts={() => {}} onStartPlan={() => {}}
+      onAskCoach={() => {}} onEditPlan={() => {}} onChangeAnswers={() => {}} onEditWorkouts={() => {}} onStartPlan={() => {}}
     />
   );
 }

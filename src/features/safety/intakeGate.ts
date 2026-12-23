@@ -36,3 +36,7 @@ export function resolveSafeMode(requested: PlanMode, intake: SafetyIntake): Plan
 export function workoutSurfaceHidden(plan: Plan): boolean {
   return plan.mode === "logging_only" || (plan.safety != null && requiresLoggingOnly(plan.safety));
 }
+
+/** Their plan says they are pregnant, or still asks whether they are. */
+export const saysPregnant = (plan: Pick<Plan, "safety" | "safetyOpen"> | null | undefined): boolean =>
+  Boolean(plan?.safety?.pregnant || plan?.safetyOpen?.pregnant);

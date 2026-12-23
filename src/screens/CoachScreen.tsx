@@ -20,7 +20,10 @@ import {
   toChatMessages,
   toldNotInPlan,
 } from "../features/coach/thread";
-import { findStopSymptoms, type StopKind } from "../features/safety/symptomKeywords";
+import { findStopSymptoms, inCrisis, soundsWorse, type StopKind } from "../features/safety/symptomKeywords";
+import { saysPregnant } from "../features/safety/intakeGate";
+import { toldSafety } from "../features/safety/toldSafety";
+import { forgetTold, keepTold } from "../features/plan/droppedAnswers";
 import { NUTRITION_ENABLED } from "../features/flags";
 import { NotInPlan } from "../components/NotInPlan";
 import { StopNotice } from "../components/StopNotice";
@@ -62,7 +65,7 @@ export function CoachScreen({
   /** Why the last question has no answer, when that is known. */
   const [failed, setFailed] = useState<string | null>(null);
   /** Red-flag words were typed: what sending them would do, once the notice is read. */
-  const [stopped, setStopped] = useState<{ send: () => void } | null>(null);
+  const [stopped, setStopped] = useState<{ send: () => void; crisis?: boolean } | null>(null);
   /** The kinds of symptom the notice was read about in this open conversation, and when. */
   const readAbout = useRef(new Map<StopKind, number>());
   const busyRef = useRef(false);
@@ -117,6 +120,12 @@ export function CoachScreen({
    * apply). `text` null asks the last question in `base` again.
    * Resolves to why there is no answer, or null.
    */
+  /** What was told and is not in the plan: the Plan tab asks about it, or it is said once and forgotten. */
+  const keepOnPlan = async (text: string | null, base: CoachChatItem[]) => {
+    const next = text && (await keepTold(plan, toldSafety(text, askedIn(base[base.length - 1]))));
+    if (next) onPlanChange(next);
+  };
+
   const runTurn = async (text: string | null, base: CoachChatItem[], answering: boolean): Promise<string | null> => {
     const grounded = answering && text != null ? markAnswered(base) : base;
     const question: CoachChatItem | null = text != null ? { role: "user", content: text } : null;
@@ -150,6 +159,7 @@ export function CoachScreen({
       });
       if (!stillCollecting(collecting)) return await unkeep();
       if (outcome.planUpdate) onPlanChange(outcome.planUpdate.plan);
+      await keepOnPlan(text, base);
       const assistant: CoachChatItem = {
         role: "assistant",
         content: outcome.reply,
@@ -163,6 +173,7 @@ export function CoachScreen({
     } catch (err) {
       // Nothing sent, or the answer thrown away: nothing of it is shown or kept.
       if (isAiNotAgreed(err)) return await unkeep();
+      if (stillCollecting(collecting)) await keepOnPlan(text, base);
       return aiErrorMessage(err, "We couldn’t reach the AI service just now. Try again in a moment.");
     }
   };
@@ -180,15 +191,17 @@ export function CoachScreen({
 
   /** The person's own words, on their way to the coach: red-flag symptoms stop here first,
    *  read with what the coach last asked. Read once, it does not come back for more of the
-   *  same, or people learn to tap it away; what is urgent stops every time. */
+   *  same, or people learn to tap it away; what is urgent or worse now stops every time. */
   const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, asked = askedIn(base[base.length - 1])) => {
     const send = () => {
       setStopped(null);
       onSend();
       void ask(text, base, answering);
     };
-    const found = findStopSymptoms(text, asked);
-    const isNew = (k: StopKind) => k === "urgent" || Date.now() - (readAbout.current.get(k) ?? -Infinity) > READ_FOR_MS;
+    if (inCrisis(text)) return setStopped({ crisis: true, send });
+    const found = findStopSymptoms(text, asked, saysPregnant(plan));
+    const worse = soundsWorse(text);
+    const isNew = (k: StopKind) => k === "urgent" || worse || Date.now() - (readAbout.current.get(k) ?? -Infinity) > READ_FOR_MS;
     if (!found?.kinds.some(isNew)) return send();
     setStopped({
       send: () => {
@@ -239,6 +252,7 @@ export function CoachScreen({
 
   const told = useMemo(() => toldNotInPlan(messages ?? [], plan), [messages, plan]);
   const settle = () => {
+    if (told) void forgetTold(plan, told.left).then((next) => next && onPlanChange(next));
     setMessages((items) => items && settleTold(items));
     void editCoachHistory(settleTold);
   };
@@ -311,7 +325,7 @@ export function CoachScreen({
         <div ref={endRef} />
       </div>
 
-      {stopped && <StopNotice onContinue={stopped.send} onBack={() => setStopped(null)} />}
+      {stopped && <StopNotice crisis={stopped.crisis} onContinue={stopped.send} onBack={() => setStopped(null)} />}
       <div className="coach-input-row">
         <textarea
           className="text-input coach-input"

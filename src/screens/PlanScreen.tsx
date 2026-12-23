@@ -30,6 +30,7 @@ import { fmtWeight, liftToKg, weightToDisplay, weightToKg, weightUnit } from "..
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
 import { RuledOutCard } from "../components/RuledOutCard";
+import { requiresLoggingOnly } from "../features/safety/intakeGate";
 import { StillTrueCard } from "../components/StillTrueCard";
 import { pickWeightKg } from "../components/WeightCard";
 import { CheckIcon, PlayIcon } from "../components/icons";
@@ -60,6 +61,7 @@ export function PlanScreen({
   onRun,
   onAskCoach,
   onEditPlan,
+  onChangeAnswers,
   onEditWorkouts,
   onStartPlan,
   nonce = 0,
@@ -74,6 +76,8 @@ export function PlanScreen({
   onAskCoach: (question: string) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
+  /** Edit the plan, opened at the safety answers. */
+  onChangeAnswers: () => void;
   /** Edit just the workouts/sets — opens the program editor. */
   onEditWorkouts: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
@@ -91,10 +95,18 @@ export function PlanScreen({
     <div className="plan-screen">
       {plan && <StillTrueCard plan={plan} onPlanChange={onPlanChange} />}
       {plan && ruledOut && (
-        <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />
+        <RuledOutCard
+          plan={plan}
+          ruledOut={ruledOut}
+          onPlanChange={onPlanChange}
+          onEditPlan={onEditPlan}
+          onChangeAnswers={onChangeAnswers}
+        />
       )}
       {!plan && <PlanCtaCard onStartPlan={onStartPlan} />}
-      {plan && !showProgram && <PlanHeaderSection plan={plan} onEditPlan={onEditPlan} />}
+      {plan && !showProgram && (
+        <PlanHeaderSection plan={plan} onEditPlan={onEditPlan} onChangeAnswers={onChangeAnswers} />
+      )}
       {plan && showProgram && (
         <ProgramSection
           plan={plan}
@@ -132,7 +144,15 @@ export function PlanScreen({
  * program section (any food-only plan, and every plan while the coach and
  * workout program are paused — see features/flags).
  */
-function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () => void }) {
+function PlanHeaderSection({
+  plan,
+  onEditPlan,
+  onChangeAnswers,
+}: {
+  plan: Plan;
+  onEditPlan: () => void;
+  onChangeAnswers: () => void;
+}) {
   return (
     <section className="plan-section">
       <div className="section-label">
@@ -150,6 +170,14 @@ function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () =>
           : "Daily targets below"}
         {plan.endDate ? ` · until ${plan.endDate}` : ""}
       </p>
+      {COACH_AND_WORKOUTS_ENABLED && !plan.program && plan.safety && requiresLoggingOnly(plan.safety) && (
+        <p className="muted small">
+          No workouts, because of your safety answers.{" "}
+          <button type="button" className="link-btn" onClick={onChangeAnswers}>
+            Change my answers
+          </button>
+        </p>
+      )}
     </section>
   );
 }

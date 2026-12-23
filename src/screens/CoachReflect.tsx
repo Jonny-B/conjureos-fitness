@@ -7,6 +7,7 @@ import { workoutQuestions } from "../features/coach/questions";
 import { fasterWins } from "../features/plan/program";
 import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../features/coach/model";
 import { CheckinReply } from "../components/CheckinReply";
+import { saysPregnant } from "../features/safety/intakeGate";
 import { CoachCheckinForm } from "../components/CoachCheckinForm";
 
 /**
@@ -89,7 +90,13 @@ export function CoachReflect({
           <div className="muted small">Your coach is looking at your session…</div>
         </div>
       ) : (
-        <CoachCheckinForm questions={questions} busy={busy} onSubmit={submit} onSkip={onDone} />
+        <CoachCheckinForm
+          questions={questions}
+          busy={busy}
+          pregnant={saysPregnant(ctx?.plan)}
+          onSubmit={submit}
+          onSkip={onDone}
+        />
       )}
     </div>
   );

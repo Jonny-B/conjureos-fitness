@@ -202,6 +202,20 @@ export async function saveSafetyAnswer(
   return next;
 }
 
+/** Change what the plan as stored now still has to be asked about. Null asks nothing more. */
+export async function changeOpenAnswers(
+  seen: Plan,
+  change: (plan: Plan) => Promise<Plan["safetyOpen"] | null>,
+): Promise<Plan | null> {
+  const plan = await storedPlan(seen);
+  if (plan?.id !== seen.id) return plan;
+  const open = await change(plan);
+  const { safetyOpen: _open, safetyAsked: _asked, ...rest } = plan;
+  const next: Plan = { ...rest, ...(open ? { safetyOpen: open } : { safetyAsked: true }) };
+  await persist("your plan", (await getRepository()).savePlan(next));
+  return next;
+}
+
 /** Persist a program edit. (ProgramEditor validates before calling this.) */
 export async function saveProgram(plan: Plan, program: WorkoutProgram): Promise<Plan> {
   const next: Plan = { ...plan, program };

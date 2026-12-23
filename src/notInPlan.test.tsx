@@ -2,7 +2,8 @@
 /**
  * Bug hunt D8 review 2, M3 and M2, in the whole app: what someone tells the
  * coach about a pregnancy, their heart or an injury is shown as not in their
- * plan, with the way to Edit plan, and nothing is written for them. And a
+ * plan, with the way to Edit plan. Nothing is answered for them: it is kept as a
+ * question the Plan tab asks until they answer (review 3 S1). And a
  * check-in nobody read is never said to have been read.
  */
 import { act } from "react";
@@ -67,17 +68,24 @@ async function tell(words: string) {
 const UNKNOWN = "Your plan does not know this yet";
 
 describe("told to the coach (M3)", () => {
-  it.each<[string, RegExp]>([
-    ["I'm 14 weeks pregnant", /If you are pregnant or had a baby recently, add it in Edit plan/],
-    ["My doctor says I have a heart condition", /If you have a heart condition or a doctor told you to be careful/],
-    ["I tore my ACL last week", /If you have to work around your knee, add it/],
-  ])("%s: the app says the plan does not know, and saves nothing", async (words, what) => {
+  it.each<[string, RegExp, string]>([
+    ["I'm 14 weeks pregnant", /If you are pregnant or had a baby recently, add it in Edit plan/, "Are you pregnant or recently postpartum?"],
+    ["My doctor says I have a heart condition", /If you have a heart condition or a doctor told you to be careful/, "Do you have a heart condition"],
+    ["I tore my ACL last week", /If you have to work around your knee, add it/, "Is your knee still something to work around?"],
+  ])("%s: the app says the plan does not know, answers nothing, and the Plan tab asks", async (words, what, question) => {
     await open(PLAN);
     await tap("Coach");
     await tell(words);
     expect(text()).toContain(UNKNOWN);
     expect(text()).toMatch(what);
-    expect(await stored()).toEqual(PLAN);
+    const { safetyOpen, safetyAsked, ...kept } = (await stored())!;
+    const { safetyAsked: _was, ...before } = PLAN;
+    expect(kept).toEqual(before);
+    expect(safetyOpen).toMatchObject({ told: true });
+    expect(safetyAsked).toBeUndefined();
+    await tap("Plan");
+    expect(text()).toContain(question);
+    expect(text()).toContain("something you told your coach sounded like it");
     // Still there after the app was closed and opened again.
     await unmount();
     await open(null);
@@ -124,12 +132,30 @@ describe("told to the coach (M3)", () => {
     expect(asks()[0]!.previousElementSibling!.textContent).toBe("and my knee hurts");
   });
 
+  it("No on the Plan tab puts it away in Coach too, and Yes stops the workouts", async () => {
+    await open(PLAN);
+    await tap("Coach");
+    await tell("I'm pregnant");
+    await tap("Plan");
+    await tap("No");
+    expect(await stored()).toEqual(PLAN);
+    await tap("Coach");
+    expect(asks()).toHaveLength(0);
+    await tell("I think I'm pregnant after all");
+    await tap("Plan");
+    await tap("Yes");
+    expect((await stored())!.safety.pregnant).toBe(true);
+    expect(text()).toContain("Your plan needs to change");
+    expect(button("Change my answers")).toBeTruthy();
+  });
+
   it("Not needed puts it away for good", async () => {
     await open(PLAN);
     await tap("Coach");
     await tell("I'm pregnant");
     await tap("Not needed");
     expect(asks()).toHaveLength(0);
+    expect(await stored()).toEqual(PLAN);
     await unmount();
     await open(null);
     await tap("Coach");

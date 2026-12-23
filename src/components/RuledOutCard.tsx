@@ -11,12 +11,14 @@ export function RuledOutCard({
   ruledOut,
   onPlanChange,
   onEditPlan,
+  onChangeAnswers = onEditPlan,
 }: {
   plan: Plan;
   ruledOut: RuledOut;
   onPlanChange: (plan: Plan | null) => void;
-  /** Where safety answers are changed. */
   onEditPlan?: () => void;
+  /** The same, opened at the safety answers. */
+  onChangeAnswers?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const injuries = plan.safety.injuries.map(injuryName).join(", ");
@@ -36,12 +38,16 @@ export function RuledOutCard({
         <h2>Your plan needs to change</h2>
         <p className="muted small">
           With your safety answers the app gives you a plan without workouts, to be safe, and this plan has them. Build
-          your plan again to get it. The workouts you did are kept.
+          your plan again to get it. The workouts you did are kept. Not right, or over by now? Change your answers and your workouts
+          come back.
         </p>
         {onEditPlan && (
           <div className="unfinished-actions">
             <button className="btn primary" onClick={onEditPlan}>
               Edit my plan
+            </button>
+            <button className="btn" onClick={onChangeAnswers}>
+              Change my answers
             </button>
           </div>
         )}
@@ -67,8 +73,8 @@ export function RuledOutCard({
         <button className="btn primary" disabled={busy} onClick={() => void ok()}>
           {busy ? "Saving…" : "OK, change my plan"}
         </button>
-        {onEditPlan && (
-          <button className="btn" onClick={onEditPlan}>
+        {onChangeAnswers && (
+          <button className="btn" onClick={onChangeAnswers}>
             Change my injuries
           </button>
         )}
