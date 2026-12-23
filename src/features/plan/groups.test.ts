@@ -33,7 +33,7 @@ import {
   workoutsInGroup,
 } from "./groups";
 import { measureSession, parseProgram, recordBenchmarkResult } from "./program";
-import { __resetRepository } from "../../data/repository";
+import { __resetRepository, getRepository } from "../../data/repository";
 import { recordManualBenchmarkEntry } from "./planService";
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -270,6 +270,19 @@ describe("manual benchmark entry", () => {
     expect(program.benchmarks.find((b) => b.id === "b2")!.baseline).toBe(540);
     expect(program.workouts.find((w) => w.id === "pw-eval")!.completedAt).toBeTruthy();
     expect(isGroupComplete(program, 1)).toBe(true);
+  });
+
+  it("dates typed-in results by the person's own day, not the day in Greenwich", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    vi.useFakeTimers({ now: new Date("2026-12-24T02:30:00Z") }); // 21:30 on the 23rd
+    try {
+      await recordManualBenchmarkEntry(makePlan(makeProgram()), "pw-eval", [{ benchmarkId: "b1", value: 12 }]);
+      const sessions = await (await getRepository()).listWorkoutSessions();
+      expect(sessions[0]!.date).toBe("2026-12-23");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("ignores empty/invalid entries and no-ops when nothing is measurable", async () => {

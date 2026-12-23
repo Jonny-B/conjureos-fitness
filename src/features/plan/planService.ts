@@ -34,6 +34,7 @@ import { modeTracksFood } from "./model";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
+import { todayISO } from "../diary";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 
 /** Body stats the wizard collects, reconciled into the Profile on commit. */
@@ -503,7 +504,7 @@ export async function recordManualBenchmarkEntry(
 
   const session: WorkoutSession = {
     id: newId(),
-    date: now.slice(0, 10),
+    date: todayISO(),
     planned: [],
     actual: [],
     reprompts: [],
