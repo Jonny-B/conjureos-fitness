@@ -150,10 +150,10 @@ const HOLD = /\b(planks?|holds?|hollow|hangs?(?!\s+(power|clean|snatch))|wall[\s
 
 /** Efforts kept up for as long as the person can... */
 const LASTING =
-  /\b(max(imum)?\.? (time|duration)|longest|as long as|how long|duration|endurance|non[\s-]?stop|continuous(ly)?|(without|no) (a |any )?(stop(s|ping)?|walk(s|ing)?|rest(s|ing)?|breaks?|paus(es?|ing))|(to|until) (exhaustion|failure|fatigue))\b/i;
+  /\b(max(imum)?\.? (time|duration)|longest|as long as|how long|duration|endurance|non[\s-]?stop|continuous(ly)?|sustained|uninterrupted|steady|brisk walk|poses?|tread(ing)? water|(single|one)[\s-]leg(ged)? (stand|stance)|\d+[\s-]*(min(ute)?s?|hours?)|(without|no) (taking )?(a |any )?(stop(s|ping)?|walk(s|ing)?|rest(s|ing)?|breaks?|paus(es?|ing))|(to|until) (exhaustion|failure|fatigue))\b/i;
 /** ...unless the name says how much is to be done: then the time is how fast. */
 const SET_AMOUNT =
-  /\b(\d[\d.,]*[\s-]*(k|km|m|mi|yd|kilomet\w+|met(er|re)s?|yards?)|\d+ (?!min|sec|hour)[a-z-]+s|miles?|laps?|marathon|for time|fastest|time trial)\b/i;
+  /\b(\d[\d.,]*[\s-]*(k|km|m|mi|yd|kilomet\w+|met(er|re)s?|yards?)\b(?!\s*(\/|per)\s*h)|\d+ (?!min|sec|hour)[a-z-]+s|miles?|laps?|marathon|for time|fastest|time trial|murph|circuit|sprints?)\b/i;
 
 /**
  * Whether a smaller number is the improvement. Read through this, never off the

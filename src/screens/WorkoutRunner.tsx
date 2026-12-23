@@ -184,6 +184,7 @@ export function WorkoutRunner({
         workout={workout}
         units={units}
         timed={timedRef.current}
+        faster={fasterWins(plan?.program)}
         saved={view.player}
         shown={shown}
         onKeep={(player) => keep({ screen: "player", player })}
@@ -261,10 +262,14 @@ export function WorkoutRunner({
  *  not worth a beep on return. */
 const BEEP_LATE_MS = 3000;
 
+/** Rests end and countdowns start by themselves: this far in, nobody has. */
+const BARELY_BEGUN_MS = 5000;
+
 function StrengthPlayer({
   workout,
   units,
   timed,
+  faster,
   saved,
   shown,
   onKeep,
@@ -274,6 +279,8 @@ function StrengthPlayer({
   workout: Workout;
   units: Profile["units"];
   timed: string[];
+  /** The exercises whose shortest time is the record. */
+  faster: string[];
   saved?: PlayerState;
   shown: boolean;
   onKeep: (player: PlayerState) => void;
@@ -291,6 +298,8 @@ function StrengthPlayer({
   const [asking, setAsking] = useState(false);
   // What would throw away the time on a running stopwatch, while it asks.
   const [losing, setLosing] = useState<"skip" | "reset" | null>(null);
+  // A test for speed that Hold to finish cut short: done, or given up?
+  const [cutShort, setCutShort] = useState(false);
   // The Pause beside a countdown.
   const [held, setHeld] = useState(false);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -308,11 +317,14 @@ function StrengthPlayer({
     };
   }, []);
 
-  const finish = () => {
+  const finish = (keepTime = true) => {
     const now = Date.now();
     let end = playerRef.current;
-    // A timed effort that has run is kept. A rep set waits for its Done.
-    if (steps[end.index]?.kind === "work" && !isRepStep(steps[end.index])) end = doneStep(end, steps, {}, now);
+    const at = steps[end.index];
+    // A timed effort that has run is kept. A rep set waits for its Done, and a
+    // countdown that has only just begun by itself is not an effort.
+    const began = at?.kind === "work" && (at.stopwatch || stepMs(end, now) >= BARELY_BEGUN_MS);
+    if (keepTime && began && !isRepStep(at)) end = doneStep(end, steps, {}, now);
     const by = setsDone(end, steps);
     if (by.length === 0) onCancel();
     else onFinish(by, Math.round(clockMs(end, now) / 1000));
@@ -345,7 +357,7 @@ function StrengthPlayer({
   }, [going, steps, beep]);
   useWakeLock(going);
   useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current), !going);
-  useNoDoubleTap(`${player.index} ${stopwatchRunning(player, steps)} ${held} ${paused} ${asking} ${losing}`);
+  useNoDoubleTap(`${player.index} ${stopwatchRunning(player, steps)} ${held} ${paused} ${asking} ${losing} ${cutShort}`);
 
   const step = steps[player.index];
   const dur = countdownSec(step);
@@ -381,6 +393,7 @@ function StrengthPlayer({
   const ringPct = dur ? Math.min(100, (spent / dur) * 100) : 100;
   const watch = step.kind === "work" && step.stopwatch;
   const watching = stopwatchRunning(player, steps);
+  const isFaster = step.kind === "work" && faster.includes(normalizeExerciseKey(step.exerciseName));
 
   const frameTone = step.kind === "rest" ? "rest" : isRepStep(step) ? "reps" : "timed";
   const pauseButton = (
@@ -411,12 +424,12 @@ function StrengthPlayer({
         </span>
       </div>
 
-      {paused && !asking && (
+      {paused && !asking && !cutShort && (
         <PauseCard onResume={() => setPaused(false)}>
           {isRepStep(step) && Object.keys(player.entry).length > 0 && (
             <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
           )}
-          <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
+          <HoldButton label="Hold to finish" className="btn block" onComplete={() => (watching && isFaster ? setCutShort(true) : finish())} />
           <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
             Discard workout
           </button>
@@ -430,6 +443,17 @@ function StrengthPlayer({
           lose="Discard workout"
           onKeep={() => setAsking(false)}
           onLose={onCancel}
+        />
+      )}
+      {cutShort && step.kind === "work" && (
+        <AskFirst
+          title={`Save ${fmtClock(Math.floor(spent))} for ${step.exerciseName}?`}
+          body="Save it only if you did all of it. The rest of your workout is kept either way."
+          keep="Save it"
+          lose="Leave it out"
+          onKeep={() => finish()}
+          onLose={() => finish(false)}
+          onCancel={() => setCutShort(false)}
         />
       )}
       {losing && (

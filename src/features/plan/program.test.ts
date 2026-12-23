@@ -149,6 +149,14 @@ describe("which way a benchmark improves", () => {
       "Easy jog, no walking breaks",
       "Ride duration",
       "Cycling endurance",
+      "30-minute walk",
+      "Brisk walk",
+      "Walk without taking a break",
+      "Steady bike ride",
+      "Single-leg stand",
+      "Tree pose",
+      "Tread water",
+      "Jog at 8 km/h as long as possible",
     ]) {
       expect([name, old(name)]).toEqual([name, false]);
       expect(lowerIsBetter(parse({ exercise: name, metric: "durationSec", target: 1200 }))).toBe(false);
@@ -164,6 +172,9 @@ describe("which way a benchmark improves", () => {
       "Endurance circuit for time",
       "Murph",
       "Stop-and-go shuttle",
+      "Murph (no partition, no breaks)",
+      "Core endurance circuit",
+      "Track sprint endurance",
     ]) {
       expect([name, old(name)]).toEqual([name, true]);
     }

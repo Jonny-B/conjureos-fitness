@@ -238,8 +238,38 @@ describe("a timed effort that has run is not thrown away (bug hunt D8 M2)", () =
     await tap(/^Start$/);
     await pass(500);
     await hold();
+    // Done, or given up? A short time would be a record.
+    expect(text()).toContain("Save 8:20 for 1-mile run?");
+    await tap("Save it");
     expect(onExit).not.toHaveBeenCalled();
     expect(summarySets()).toEqual(["8:20"]);
+  });
+
+  it("is left out when the person says it was given up, and the rest is kept (bug hunt D8, second review)", async () => {
+    useClock();
+    const both = { ...MILE, exercises: [{ id: "x0", name: "Push-ups", sets: [{ reps: 12, durationSec: null, restSec: 0 }] }, ...MILE.exercises] };
+    await show(both, MILE_TEST);
+    await tap("Start workout");
+    await tap("Done set");
+    await tap(/^Start$/);
+    await pass(120);
+    await hold();
+    await tap("Cancel");
+    expect(text()).toContain("Paused");
+    await act(async () => void button("Hold to finish")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 900))));
+    await tap("Leave it out");
+    expect(summarySets()).toEqual(["12 reps"]);
+  });
+
+  it("is not a countdown that has only just begun by itself", async () => {
+    useClock();
+    await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 0 }]], ["Plank", [timed(60)]]));
+    await tap("Start workout");
+    await tap("Done set");
+    await pass(2);
+    await hold();
+    expect(summarySets()).toEqual(["15 reps"]);
   });
 
   it("is kept by Hold to finish on a countdown too", async () => {
