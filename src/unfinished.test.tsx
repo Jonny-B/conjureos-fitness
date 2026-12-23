@@ -115,10 +115,11 @@ describe("a workout in progress", () => {
   });
 
   it("says when a safety answer given since rules it out (D8 review 2)", async () => {
+    let answers = 0;
     const plan = (pregnant: boolean, injuries: string[] = []) =>
       ({
         id: "p", mode: "get_fit", durationWeeks: 4, startDate: "2026-12-14", endDate: "2027-01-10", goals: [], safetyAsked: true,
-        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries, activityLevel: "moderate" },
+        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries, activityLevel: "moderate", answeredAt: `2026-12-14T00:0${answers++}:00.000Z` },
         liability: { acknowledged: true, acceptedAt: "2026-12-14T00:00:00Z" }, createdAt: "2026-12-14T00:00:00Z",
       }) as Plan;
     await (await getRepository()).savePlan(plan(false));
