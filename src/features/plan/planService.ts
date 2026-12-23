@@ -333,7 +333,8 @@ export async function clearPlan(): Promise<void> {
  * then — after an assessment, or every N sessions — ask the AI for a bounded
  * adjustment (adaptation). The adjustment goes on the plan as it is stored by
  * then, and is dropped when its workouts were changed meanwhile. Returns the
- * (possibly updated) plan for the caller to set in state.
+ * (possibly updated) plan for the caller to set in state. Throws, once the
+ * person has been told, when the workout itself could not be saved.
  */
 export async function recordSessionAndAdapt(
   plan: Plan | null,
@@ -350,7 +351,7 @@ export async function recordSessionAndAdapt(
   // saved (ConjureOS #1163, conjureos-fitness#96).
   const collecting = healthConsentGeneration();
   const repo = await getRepository();
-  await persist("this workout", repo.saveWorkoutSession(session));
+  if (!(await persist("this workout", repo.saveWorkoutSession(session)))) throw new Error("The workout was not saved.");
   if (!plan?.program) return plan;
 
   const measuresBenchmark = Boolean(session.benchmarkId || session.benchmarkIds?.length);

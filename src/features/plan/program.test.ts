@@ -95,6 +95,10 @@ describe("recordBenchmarkResult — an assessment sets several baselines at once
     const push = after.benchmarks.find((b) => b.exerciseKey === normalizeExerciseKey("Push-ups"))!;
     expect(pull.baseline).toBe(8);
     expect(push.baseline).toBe(15);
+    // The same workout, saved from a second tab: one result, the later one.
+    const again = structuredClone(session);
+    again.byExercise![0]!.sets[0]!.reps = 9;
+    expect(recordBenchmarkResult(after, again).benchmarks.map((b) => b.history.map((p) => p.value))).toEqual([[9], [15]]);
   });
 });
 

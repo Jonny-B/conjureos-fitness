@@ -26,7 +26,7 @@ export function CardioPlayer({ workout, units, onFinish, onCancel, saved, onKeep
   const [manual, setManual] = useState(!available && !saved);
   const [started, setStarted] = useState(Boolean(saved));
   const [asking, setAsking] = useState(false);
-  useKeepCopy(started ? String(state.running) : null, () => onKeep?.(track()));
+  useKeepCopy(started ? String(state.running) : null, () => onKeep?.(track()), !state.running);
   const end = () => (started ? setAsking(true) : onCancel());
   const ride = workout.kind === "bike";
   const splits = units === "imperial" ? state.mileSplits : state.splits;

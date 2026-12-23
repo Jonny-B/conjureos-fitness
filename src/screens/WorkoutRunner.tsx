@@ -20,7 +20,15 @@ import {
   type PlayerState,
   type SetEntry,
 } from "../features/player";
-import { STOPWATCH, clearUnfinished, saveUnfinished, whatIsDone, type Stage, type Unfinished } from "../features/unfinished";
+import {
+  STOPWATCH,
+  clearUnfinished,
+  saveUnfinished,
+  sessionIdFor,
+  whatIsDone,
+  type Stage,
+  type Unfinished,
+} from "../features/unfinished";
 import { lowerIsBetter, timedTests } from "../features/plan/program";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
 import { recordSessionAndAdapt } from "../features/plan/planService";
@@ -125,9 +133,13 @@ export function WorkoutRunner({
     clearUnfinished(startedAtRef.current);
     onExit();
   };
-  useKeepCopy(view.screen === "summary" || view.screen === "burn" ? view.screen : null, () => {
-    if (view.screen === "summary" || view.screen === "burn") keep(view);
-  });
+  useKeepCopy(
+    view.screen === "summary" || view.screen === "burn" ? view.screen : null,
+    () => {
+      if (view.screen === "summary" || view.screen === "burn") keep(view);
+    },
+    !shown,
+  );
 
   // Persist a finished session and run the adaptive loop via the plan service
   // (benchmark fold-in + group check-off, handed up at once; then the periodic
@@ -155,7 +167,7 @@ export function WorkoutRunner({
         onKeep={(track) => keep({ screen: "cardio", track })}
         onFinish={(cardio) => {
           const session = newCardioSession(workout, cardio, benchmarkId, benchmarkIds);
-          setView({ screen: "burn", session });
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
         onCancel={discard}
       />
@@ -192,7 +204,7 @@ export function WorkoutRunner({
         onChange={(sets) => setView({ ...view, byExercise: sets })}
         onContinue={() => {
           const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec, endedAt);
-          setView({ screen: "burn", session });
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
         onDiscard={discard}
       />
@@ -204,7 +216,12 @@ export function WorkoutRunner({
   if (view.screen === "burn") {
     const commit = async (session: WorkoutSession) => {
       keep({ screen: "burn", session, saving: true });
-      await saveSession(session);
+      try {
+        await saveSession(session);
+      } catch (err) {
+        keep({ screen: "burn", session }); // still to be saved
+        throw err;
+      }
       // Left while it was saving: there may be another workout in progress.
       clearUnfinished(startedAtRef.current);
       if (aliveRef.current) setView({ screen: "reflect", session });
@@ -324,7 +341,7 @@ function StrengthPlayer({
     };
   }, [going, steps, beep]);
   useWakeLock(going);
-  useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current));
+  useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current), !going);
 
   const step = steps[player.index];
   const dur = countdownSec(step);

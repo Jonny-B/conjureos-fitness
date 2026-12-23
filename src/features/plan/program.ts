@@ -289,7 +289,8 @@ export function recordBenchmarkResult(
       ...b,
       baseline: b.baseline ?? value,
       measuredAt: b.measuredAt ?? session.completedAt,
-      history: [...b.history, point],
+      // One workout is one result, saved again or not.
+      history: [...b.history.filter((p) => p.sessionId !== session.id), point],
     };
   });
   return changed ? { ...program, benchmarks } : program;

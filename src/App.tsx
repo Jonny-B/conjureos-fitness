@@ -57,9 +57,11 @@ import type { ComponentType } from "react";
 import { AskFirst } from "./components/AskFirst";
 import { UnfinishedCard } from "./components/UnfinishedCard";
 import {
+  UNFINISHED_KEY,
   clearUnfinished,
   isLive,
   readUnfinished,
+  sessionIdFor,
   wouldBeLost,
   type Unfinished,
   type WorkoutRun,
@@ -204,17 +206,44 @@ export function App() {
     setDiscarding(null);
   };
 
+  /** The waiting workout as it stands now, null when it is over: another tab can
+   *  have finished it or thrown it away. One this tab has itself stays its own. */
+  const waitingLive = run != null && unfinished != null && isLive(unfinished);
+  const waiting = (): Unfinished | null => {
+    const left = readUnfinished();
+    if (left?.startedAt === unfinished?.startedAt) return left;
+    return run && (left || waitingLive) ? unfinished : null;
+  };
+  const takeStored = () => {
+    closeRun();
+    setUnfinished(readUnfinished());
+  };
+
+  // Another tab went on with it, or ended it.
+  useEffect(() => {
+    if (!unfinished || waitingLive) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== UNFINISHED_KEY && e.key !== null) return;
+      const left = readUnfinished();
+      if (!run || !left || left.startedAt === unfinished.startedAt) takeStored();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  });
+
   const resumeRun = () => {
     if (!unfinished) return;
+    const left = waiting();
+    if (!left) return takeStored();
     setTab(unfinished.run.fromPlan ? "plan" : "workouts");
-    if (!run) return startRun(unfinished.run, unfinished);
+    if (!run) return startRun(left.run, left);
     setRunnerOpen(true);
     setUnfinished(null);
     setDiscarding(null);
   };
 
   const discardRun = (next?: WorkoutRun) => {
-    clearUnfinished();
+    clearUnfinished(unfinished?.startedAt);
     closeRun();
     if (next) startRun(next);
   };
@@ -224,7 +253,8 @@ export function App() {
   const wouldLose = unfinished && wouldBeLost(unfinished, units);
 
   const askDiscard = (next?: WorkoutRun) => {
-    const left = readUnfinished() ?? unfinished; // a run has gone on since
+    const left = waiting();
+    if (!left && (!next || readUnfinished())) return takeStored();
     if (!left || !wouldBeLost(left, units)) return discardRun(next);
     setUnfinished(left);
     setDiscarding({ next });
@@ -321,7 +351,7 @@ export function App() {
       setPlan(existingPlan);
       // One whose save got through before the app closed is not unfinished.
       const left = readUnfinished();
-      const session = left?.stage.screen === "burn" ? left.stage.session.id : null;
+      const session = left && sessionIdFor(left.startedAt);
       const done = session && (await repo.listWorkoutSessions(50).catch(() => [])).some((s) => s.id === session);
       if (!alive) return;
       if (done) clearUnfinished();
