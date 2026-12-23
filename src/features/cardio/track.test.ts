@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LocationSample } from "../../bridge/location";
-import { simulate, type Leg, type Sim } from "./simulate";
+import { simulate, type Leg, type Sim, type SimFix } from "./simulate";
 import {
   addFix,
   checkStopped,
@@ -15,20 +14,20 @@ import {
 
 const T0 = 1_700_000_000_000;
 
-/** Feed fixes at their own times, with the once-a-second check between them. */
-function play(fixes: LocationSample[], from: Track = startClock(newTrack(), T0), offset = 0): Track {
+/** Feed fixes as they arrive, with the once-a-second check between them. */
+function play(fixes: SimFix[], from: Track = startClock(newTrack(), T0), offset = 0): Track {
   let t = from;
   let clock = 0;
   for (const f of fixes) {
-    while (clock + 1000 <= f.t) {
+    while (clock + 1000 <= f.at) {
       clock += 1000;
       t = checkStopped(t, T0 + offset + clock);
     }
-    t = addFix(t, f, T0 + offset + f.t);
+    t = addFix(t, f, T0 + offset + f.at);
   }
   return t;
 }
-const end = (fixes: LocationSample[]) => T0 + fixes[fixes.length - 1]!.t;
+const end = (fixes: SimFix[]) => T0 + fixes[fixes.length - 1]!.at;
 
 /** Distance and moving time over several noisy goes at the same outing. */
 function average(sim: Sim) {
@@ -109,6 +108,67 @@ describe("standing still", () => {
   });
 });
 
+describe("stops on the way", () => {
+  const trip = (kmh: number, go: number, stop: number): Leg[] =>
+    Array.from({ length: 8 }, () => [{ kmh, sec: go }, { kmh: 0, sec: stop }]).flat();
+  const trips: [string, Leg[]][] = [
+    ["a run with red lights", trip(10, 60, 45)],
+    ["a run with short stops", trip(10, 180, 25)],
+    ["a ride with red lights", trip(20, 45, 30)],
+    ["a walk with red lights", trip(5, 90, 40)],
+  ];
+  for (const [name, legs] of trips) {
+    for (const accuracy of [5, 10, 20]) {
+      it(`${name}, good to ${accuracy} m: the clock counts the moving and not the stops`, () => {
+        const moving = legs.filter((l) => l.kmh > 0).reduce((sum, l) => sum + l.sec, 0);
+        const { ratio, sec } = average({ legs, every: PHONE, accuracy });
+        expect(ratio).toBeGreaterThan(0.92);
+        expect(ratio).toBeLessThan(1.06);
+        expect(sec / moving).toBeGreaterThan(0.9);
+        expect(sec / moving).toBeLessThan(1.15);
+      });
+    }
+  }
+
+  it("does not put a stop back on the clock when the run goes on", () => {
+    const legs = [{ kmh: 10, sec: 300 }, { kmh: 0, sec: 45 }, { kmh: 10, sec: 60 }];
+    const { fixes } = simulate({ legs, every: PHONE, accuracy: 10, noise: 0 });
+    const clockAt = (sec: number) => elapsedMs(play(fixes.filter((f) => f.t <= sec * 1000)), T0 + sec * 1000) / 1000;
+    expect(Math.abs(clockAt(340) - 300)).toBeLessThan(5);
+    expect(Math.abs(clockAt(360) - 315)).toBeLessThan(5);
+    expect(Math.abs(clockAt(400) - 355)).toBeLessThan(5);
+  });
+
+  it("gives someone who goes on slower all of their time", () => {
+    const legs = [{ kmh: 20, sec: 600 }, { kmh: 4, sec: 600 }];
+    for (const accuracy of [5, 10, 20]) {
+      expect(average({ legs, every: PHONE, accuracy }).sec).toBeGreaterThan(1200 * 0.94);
+    }
+  });
+});
+
+describe("fixes that arrive late", () => {
+  for (const kmh of [30, 45, 60]) {
+    it(`loses nothing of a ride at ${kmh} km/h when they come bunched`, () => {
+      const { ratio } = average({ legs: [{ kmh, sec: 600 }], every: PHONE, accuracy: 5, late: 2.4 });
+      expect(ratio).toBeGreaterThan(0.98);
+      expect(ratio).toBeLessThan(1.02);
+    });
+  }
+
+  it("measures nothing back to one that comes out of order", () => {
+    const { fixes, metres } = simulate({ legs: [{ kmh: 25, sec: 600 }], every: PHONE, accuracy: 5, noise: 0 });
+    for (let i = 10; i < fixes.length; i += 10) {
+      const [a, b] = [fixes[i - 1]!, fixes[i]!];
+      fixes[i - 1] = { ...b, at: a.at };
+      fixes[i] = { ...a, at: b.at };
+    }
+    const { distanceM } = play(fixes);
+    expect(distanceM / metres).toBeGreaterThan(0.98);
+    expect(distanceM / metres).toBeLessThan(1.02);
+  });
+});
+
 describe("bad fixes", () => {
   const walk = () => simulate({ legs: [{ kmh: 5, sec: 300 }], every: PHONE, accuracy: 5, noise: 0 });
 
@@ -119,6 +179,14 @@ describe("bad fixes", () => {
     expect(t.distanceM).toBeLessThan(metres);
     expect(t.distanceM / metres).toBeGreaterThan(0.93);
   });
+
+  for (const [metres, sec] of [[150, 15], [250, 5], [400, 30], [800, 30]] as const) {
+    it(`does not count a jump of ${metres} m for ${sec} s after standing 4 minutes`, () => {
+      const { fixes } = simulate({ legs: [{ kmh: 0, sec: 300 }], every: PHONE, accuracy: 10 });
+      const off = fixes.map((f) => (f.t >= 240_000 && f.t < 240_000 + sec * 1000 ? { ...f, lat: f.lat + metres / 111_195 } : f));
+      expect(play(off).distanceM).toBeLessThan(5);
+    });
+  }
 
   it("ignores fixes too rough to mean anything", () => {
     const { fixes } = walk();
@@ -132,7 +200,7 @@ describe("a stretch that was not recorded", () => {
   const legs = [{ kmh: 10, sec: 300 }];
   const { fixes } = simulate({ legs, every: PHONE, accuracy: 5, noise: 0 });
   /** The same road, picked up 1 km further on, ten minutes later. */
-  const later = fixes.map((f) => ({ ...f, lon: f.lon + 0.02, t: f.t }));
+  const later = fixes.map((f) => ({ ...f, lon: f.lon + 0.02 }));
 
   it("draws no line across the time the app was closed", () => {
     const first = play(fixes);
@@ -150,6 +218,15 @@ describe("a stretch that was not recorded", () => {
     const first = play(fixes);
     const t = play(later, first, end(fixes) - T0 + 600_000);
     expect(t.gapMs).toBeGreaterThanOrEqual(600_000);
+    expect(t.distanceM).toBeLessThan(1670);
+  });
+
+  it("does the same when the first fix after it is the last one again", () => {
+    const after = 600_000;
+    const real = later.map((f) => ({ ...f, t: f.t + end(fixes) - T0 + after }));
+    const woken = addFix(play(fixes), fixes[fixes.length - 1]!, end(fixes) + after);
+    const t = real.reduce((now, f) => addFix(now, f, T0 + f.t), woken);
+    expect(t.gapMs).toBeGreaterThanOrEqual(after);
     expect(t.distanceM).toBeLessThan(1670);
   });
 

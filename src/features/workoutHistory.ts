@@ -141,27 +141,31 @@ const bestInHistory = (
   return best;
 };
 
+/** Whether it was done as a test, where a time is the stopwatch's. */
+const isTest = (s: Pick<WorkoutSession, "benchmarkId" | "benchmarkIds">) => !!(s.benchmarkId || s.benchmarkIds?.length);
+
 const shortest = (sets: SetActual[]) => Math.min(...sets.map((s) => s.durationSec || Infinity));
 
 /**
  * Personal records set in `session` versus everything in `priorSessions`.
  * Heaviest weight, most reps at bodyweight, or longest hold, whichever the
  * exercise is measured by, when this session beat the prior best. `faster`
- * names the exercises (by key) where the shortest time wins.
+ * names the exercises (by key) where the shortest time wins. Only a test's time
+ * counts for those: anywhere else a short one is an exercise ended early.
  */
 export function detectPRs(
-  session: ExerciseActual[],
+  session: Pick<WorkoutSession, "byExercise" | "benchmarkId" | "benchmarkIds">,
   priorSessions: WorkoutSession[],
-  faster: readonly string[] = [],
+  faster: readonly string[],
 ): PR[] {
   const prs: PR[] = [];
-  for (const ex of session) {
+  for (const ex of session.byExercise ?? []) {
     if (faster.includes(ex.exerciseKey)) {
       const time = shortest(ex.sets);
       const best = shortest(
-        priorSessions.flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
+        priorSessions.filter(isTest).flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
       );
-      if (time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
+      if (isTest(session) && time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
       if (Number.isFinite(time)) continue;
     }
     const maxWeight = Math.max(0, ...ex.sets.map((s) => s.weightKg ?? 0));

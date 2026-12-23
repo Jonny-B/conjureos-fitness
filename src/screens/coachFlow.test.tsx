@@ -231,7 +231,7 @@ describe("red-flag words (F9)", () => {
     const { workoutQuestions } = await import("../features/coach/questions");
     complete.mockResolvedValue('["w_difficulty","w_pain"]');
     const session = { id: "s", date: "2026-10-05", planned: [], actual: [], reprompts: [], completedAt: "2026-10-05T10:00:00Z" };
-    const questions = await workoutQuestions(session as never, []);
+    const questions = await workoutQuestions(session as never, [], []);
     const onSubmit = vi.fn();
     await render(<CoachCheckinForm questions={questions} busy={false} onSubmit={onSubmit} onSkip={() => {}} />);
     type(container.querySelector("textarea")!, "my chest");

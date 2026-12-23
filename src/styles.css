@@ -1804,8 +1804,13 @@ body {
 .pause-card h2 {
   margin: 0 0 4px;
 }
+.pause-card .btn {
+  min-height: 44px;
+}
 .pause-card .link-btn {
   margin-top: 2px;
+  min-height: 44px;
+  justify-content: center;
 }
 
 /* Post-workout calorie-burn estimate */
@@ -2514,6 +2519,9 @@ button.home-card:hover {
   gap: 10px;
   margin-top: 12px;
 }
+.unfinished-actions .btn {
+  min-height: 44px;
+}
 .home-card-head {
   display: flex;
   align-items: center;
@@ -2902,6 +2910,7 @@ button.home-card:hover {
   gap: 6px;
   align-items: center;
 }
+.set-rpe .chip { min-width: 44px; min-height: 44px; font-size: 15px; }
 .plate-calc { text-align: center; }
 .plate-breakdown { margin-top: 6px; }
 .plate-chip {
@@ -2957,6 +2966,7 @@ button.home-card:hover {
 .summary-set {
   font: inherit;
   font-size: 13px;
+  min-height: 44px;
   padding: 8px 12px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -3484,7 +3494,11 @@ input[type="date"].text-input {
 
 /* ── Pre-workout overview / splash (tap a workout → overview → Start) ───── */
 
-.workout-overview { display: flex; flex-direction: column; gap: 14px; padding-bottom: 96px; }
+.workout-overview {
+  display: flex; flex-direction: column; gap: 14px; padding-bottom: 96px;
+  /* No slide: what slides holds the fixed Start bar in, squeezed. */
+  animation-name: fade-in;
+}
 .overview-head { display: flex; flex-direction: column; gap: 8px; }
 .overview-title {
   margin: 0;

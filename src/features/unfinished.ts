@@ -10,7 +10,7 @@ import { stopwatchRunning, type PlayerState } from "./player";
 import { fmtDistance } from "./units";
 import { buildSteps } from "./workouts";
 
-const KEY = "conjure-fitness:unfinished:v1";
+export const UNFINISHED_KEY = "conjure-fitness:unfinished:v1";
 
 /** What is being done, and what finishing it counts toward. */
 export interface WorkoutRun {
@@ -43,7 +43,7 @@ let unstored: Unfinished | null = null;
 
 export function saveUnfinished(u: Unfinished): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(u));
+    localStorage.setItem(UNFINISHED_KEY, JSON.stringify(u));
     unstored = null;
   } catch {
     unstored = u;
@@ -53,7 +53,7 @@ export function saveUnfinished(u: Unfinished): void {
 export function readUnfinished(): Unfinished | null {
   if (unstored) return unstored;
   try {
-    const u = JSON.parse(localStorage.getItem(KEY) ?? "null") as Unfinished | null;
+    const u = JSON.parse(localStorage.getItem(UNFINISHED_KEY) ?? "null") as Unfinished | null;
     const ok = u?.v === 1 && Array.isArray(u.run?.workout?.exercises) && !!u.stage?.screen && u.startedAt > 0;
     return ok ? u : null;
   } catch {
@@ -66,11 +66,14 @@ export function clearUnfinished(startedAt?: number): void {
   if (startedAt != null && readUnfinished()?.startedAt !== startedAt) return;
   unstored = null;
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(UNFINISHED_KEY);
   } catch {
     /* nothing was stored */
   }
 }
+
+/** What a workout is saved as. Finished twice (in two tabs), it is still one. */
+export const sessionIdFor = (startedAt: number) => `workout-${startedAt.toString(36)}`;
 
 /** Goes on by itself behind the other tabs: a run being recorded, a stopwatch. */
 export function isLive({ run, timed, stage }: Unfinished): boolean {

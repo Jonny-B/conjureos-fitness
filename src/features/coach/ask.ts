@@ -109,12 +109,14 @@ async function askContext(): Promise<string> {
     const parts = [`TODAY\n${renderDayForPrompt(today, units)}`];
 
     const bio: string[] = [];
-    if (profile?.weightKg && !isAssumedWeight([], profile)) bio.push(`Weight: ${fmtWeight(profile.weightKg, units)}.`);
-    if (profile?.direction) {
+    // Neither is the person's while the weight is a placeholder.
+    const stats = isAssumedWeight([], profile) ? null : profile;
+    if (stats?.weightKg) bio.push(`Weight: ${fmtWeight(stats.weightKg, units)}.`);
+    if (stats?.direction) {
       const dir =
-        profile.direction === "lose"
+        stats.direction === "lose"
           ? "losing weight"
-          : profile.direction === "gain"
+          : stats.direction === "gain"
             ? "gaining weight"
             : "maintaining";
       bio.push(`Goal: ${dir}.`);

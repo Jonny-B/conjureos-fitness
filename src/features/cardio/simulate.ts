@@ -19,6 +19,8 @@ export interface Sim {
   noise?: number;
   /** A straight road, or laps of a block with 100 m sides. */
   route?: "road" | "block";
+  /** Each fix arrives up to this many seconds after it was taken. */
+  late?: number;
   seed?: number;
 }
 
@@ -33,8 +35,11 @@ const at = (route: Sim["route"], m: number): [number, number] => {
   return ([[along, 0], [100, along], [100 - along, 100], [0, 100 - along]] as [number, number][])[side]!;
 };
 
-export function simulate({ legs, every, accuracy, noise = 0.5, route = "road", seed = 1 }: Sim): {
-  fixes: LocationSample[];
+/** A fix, and when it arrived. */
+export type SimFix = LocationSample & { at: number };
+
+export function simulate({ legs, every, accuracy, noise = 0.5, route = "road", late = 0, seed = 1 }: Sim): {
+  fixes: SimFix[];
   metres: number;
 } {
   let state = seed * 7919;
@@ -46,7 +51,7 @@ export function simulate({ legs, every, accuracy, noise = 0.5, route = "road", s
   const keep = Math.exp(-every / WANDER_S);
   let ex = bell() * spread;
   let ey = bell() * spread;
-  const fixes: LocationSample[] = [];
+  const fixes: SimFix[] = [];
   let metres = 0;
   let t = 0;
   for (const leg of legs) {
@@ -54,7 +59,7 @@ export function simulate({ legs, every, accuracy, noise = 0.5, route = "road", s
       ex = keep * ex + Math.sqrt(1 - keep * keep) * spread * bell();
       ey = keep * ey + Math.sqrt(1 - keep * keep) * spread * bell();
       const [x, y] = at(route, metres);
-      fixes.push({ lat: LAT0 + (y + ey) / M_PER_LAT, lon: (x + ex) / M_PER_LON, t: t * 1000, accuracy });
+      fixes.push({ lat: LAT0 + (y + ey) / M_PER_LAT, lon: (x + ex) / M_PER_LON, t: t * 1000, accuracy, at: (t + (late && late * random())) * 1000 });
       metres += (leg.kmh / 3.6) * every;
       t += every;
     }

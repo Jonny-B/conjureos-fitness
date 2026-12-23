@@ -3,6 +3,7 @@ import type { Plan, Profile, WorkoutProgram } from "../../types";
 import { getRepository, __resetRepository } from "../../data/repository";
 import { applyCoachPlanChange, commitNewPlan, decidePlanEdit, modifyPlanInPlace } from "./planService";
 import { macrosForCalories, recommendGoals } from "../goals";
+import { isAssumedWeight } from "../calories";
 
 // A user who filled in the cog (real body stats) BEFORE ever making a plan.
 const cogProfile: Profile = {
@@ -64,6 +65,19 @@ describe("commitNewPlan preserves pre-plan profile data", () => {
     const repo = await getRepository();
     expect((await repo.getProfile())?.sex).toBe("male");
     expect((await repo.getProfile())?.age).toBe(45);
+  });
+
+  it("marks a profile as nobody's numbers until a weight is given (bug hunt D8 M1, S5)", async () => {
+    const goals = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+    const none = await commitNewPlan(plan, { currentProfile: null, currentGoals: goals });
+    expect(none.profile!.placeholderStats).toBe(true);
+    const aged = await commitNewPlan(plan, { body: { age: 45, units: "imperial" }, currentProfile: null, currentGoals: goals });
+    expect(aged.profile).toMatchObject({ age: 45, units: "imperial", placeholderStats: true });
+    const edited = await modifyPlanInPlace(plan, { age: 46 }, {}, { currentProfile: aged.profile, currentGoals: goals });
+    expect(edited.profile).toMatchObject({ age: 46, placeholderStats: true });
+    const weighed = await modifyPlanInPlace(plan, { weightKg: 70 }, {}, { currentProfile: edited.profile, currentGoals: goals });
+    expect(weighed.profile!.placeholderStats).toBe(false);
+    expect(isAssumedWeight([], weighed.profile)).toBe(false);
   });
 
   it("never overwrites a cog field the wizard body leaves undefined", async () => {
@@ -245,6 +259,20 @@ describe("applyCoachPlanChange", () => {
     await (await getRepository()).savePlan(fit);
     const none = await applyCoachPlanChange(fit, cogProfile, goals, { summary: "", dailyCalories: 1800 });
     expect(none).toEqual({ plan: null, done: [], notDone: ["Your plan has no calorie target."] });
+  });
+
+  it("sets a goal weight against the person's own weight, or says there is none (bug hunt D8 S5)", async () => {
+    const repo = await getRepository();
+    const nobodys: Profile = { ...cogProfile, weightKg: 70, heightCm: 170, goalWeightKg: undefined, direction: "maintain", placeholderStats: true };
+    await repo.saveProfile(nobodys);
+    const change = { summary: "", goalWeightKg: 74 };
+    expect(await applyCoachPlanChange(plan, nobodys, goals, change)).toEqual({
+      plan: null, done: [],
+      notDone: ["There is no weight for you yet to set a goal against."],
+    });
+    await repo.upsertWeight({ date: "2026-07-22", weightKg: 90 });
+    await applyCoachPlanChange(plan, nobodys, goals, change);
+    expect(await repo.getProfile()).toMatchObject({ goalWeightKg: 74, direction: "lose" });
   });
 
   it("works on the profile as it is now, not as the chat opened with it", async () => {

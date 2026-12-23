@@ -116,13 +116,13 @@ export function SettingsSheet({
   // by closing the sheet. The profile is read from the store first: App's copy
   // can be missing while a stored one exists, and a DEFAULT profile saved over it
   // once reverted real stats. With none stored, the choice is saved on a default
-  // one, whose numbers nothing takes for the person's (isAssumedWeight).
+  // one, marked so that nothing takes its numbers for the person's.
   const setUnits = async (u: Profile["units"]) => {
     if (u === units) return;
     setUnitsState(u);
     try {
       const repo = await getRepository();
-      const next: Profile = { ...(profile ?? (await repo.getProfile()) ?? DEFAULT_PROFILE), units: u };
+      const next: Profile = { ...(profile ?? (await repo.getProfile()) ?? { ...DEFAULT_PROFILE, placeholderStats: true }), units: u };
       await repo.saveProfile(next);
       onSave(goals, next);
     } catch (err) {

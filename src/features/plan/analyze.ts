@@ -20,6 +20,7 @@ import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { lowerIsBetter } from "./program";
 import { validateProgram } from "./validate";
 import { clamp } from "../num";
+import { fmtLift } from "../units";
 
 /** How many new sessions between adaptation passes. */
 export const ANALYSIS_INTERVAL = 3;
@@ -280,7 +281,7 @@ export function describeBenchmark(b: WorkoutProgram["benchmarks"][number]): stri
 function fmtSet(s: { reps?: number; weightKg?: number; durationSec?: number; rpe?: number; startedAt: string; completedAt: string }): string {
   const parts: string[] = [];
   if (s.reps != null) parts.push(`${s.reps} reps`);
-  if (s.weightKg != null) parts.push(`${s.weightKg} kg`);
+  if (s.weightKg != null) parts.push(fmtLift(s.weightKg, "metric"));
   if (s.durationSec != null) parts.push(`${s.durationSec}s`);
   const elapsed = (Date.parse(s.completedAt) - Date.parse(s.startedAt)) / 1000;
   if (Number.isFinite(elapsed) && elapsed > 0) parts.push(`took ${Math.round(elapsed)}s`);

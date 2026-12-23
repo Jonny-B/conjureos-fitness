@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LocationSample } from "../bridge/location";
 import { simulate, type Sim } from "../features/cardio/simulate";
+import { button, mount, tap, text, touch, unmount } from "../testing/screen";
 import type { CardioActual, Profile, Workout } from "../types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -57,6 +58,70 @@ describe("CardioPlayer without GPS permission", () => {
     await act(async () => void buttonWith("Enter distance by hand")!.click());
     expect(host.querySelector(".cardio-player")).not.toBeNull();
     expect(host.textContent).not.toContain("Can't get your location");
+  });
+});
+
+describe("CardioPlayer with a GPS that is no use", () => {
+  const at = (sec: number, accuracy: number, lat = 40) => ({ lat, lon: -80, t: sec * 1000, accuracy });
+  /** `sec` seconds, a fix this accurate every 5 of them. */
+  const live = (sec: number, accuracy: number | null) =>
+    act(async () => {
+      for (let i = 0; i < sec; i += 5) {
+        vi.advanceTimersByTime(5000);
+        if (accuracy != null) fix!(at(i, accuracy));
+      }
+    });
+  const begin = async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    await mount(<CardioPlayer workout={WORKOUT} units="metric" onFinish={() => {}} onCancel={() => {}} />);
+    await tap("Start");
+  };
+  afterEach(unmount);
+
+  it.each([["too rough", 80], ["silent", null]])("says so after half a minute, %s, and takes the distance by hand (bug hunt D8 nit 3)", async (_, accuracy) => {
+    await begin();
+    await live(20, accuracy);
+    expect(text()).toContain("Waiting for GPS");
+    expect(text()).not.toContain("No GPS signal");
+    await live(15, accuracy);
+    expect(text()).not.toContain("Waiting for GPS");
+    expect(text()).toContain("No GPS signal good enough");
+    await live(5, 10); // it comes good after all
+    expect(text()).not.toContain("No GPS signal");
+    expect(button("Enter distance by hand")).toBeUndefined();
+  });
+
+  it("goes to the entry by hand", async () => {
+    await begin();
+    await live(40, 80);
+    await tap("Enter distance by hand");
+    expect(text()).toContain("Distance");
+  });
+
+  it("does not say the app was closed when it was the signal that went (bug hunt D8 nit 2)", async () => {
+    await begin();
+    await live(5, 10);
+    await live(120, null); // a tunnel, with the app open
+    await act(async () => fix!(at(130, 10, 40.003)));
+    expect(text()).toMatch(/Nothing was recorded for 2 min[^.]*there was no GPS signal\./);
+  });
+});
+
+describe("the second tap of a double tap (bug hunt D8 L39)", () => {
+  it("does not finish the run the first one started", async () => {
+    const onFinish = vi.fn();
+    await mount(<CardioPlayer workout={WORKOUT} units="metric" onFinish={onFinish} onCancel={() => {}} />);
+    const unhurried = () => act(async () => void (await new Promise((r) => setTimeout(r, 320))));
+    await unhurried();
+    expect(await touch("Start")).toBe(true);
+    await touch("Finish");
+    await touch("Pause");
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(button("Pause")).toBeDefined();
+    await unhurried();
+    await touch("Finish");
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    await unmount();
   });
 });
 

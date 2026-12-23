@@ -43,10 +43,20 @@ describe("BurnEstimate", () => {
     expect(text()).toContain("your weight, 176.4 lb");
   });
 
-  it("says so when the weight is only the average a plan starts from", async () => {
-    await (await getRepository()).saveProfile({ ...DEFAULT_PROFILE });
+  it("says so when the weight is only the average a plan starts from (bug hunt D8 S5)", async () => {
+    const repo = await getRepository();
+    for (const over of [{}, { age: 45, sex: "male" }, { age: 45, heightCm: 182, placeholderStats: true }] as const) {
+      await repo.saveProfile({ ...DEFAULT_PROFILE, ...over });
+      await show();
+      expect(text()).toContain("Calories need your weight, so this uses an average of 70 kg");
+      await unmount();
+    }
+  });
+
+  it("knows a real weight that happens to be the average", async () => {
+    await (await getRepository()).saveProfile({ ...DEFAULT_PROFILE, placeholderStats: false });
     await show();
-    expect(text()).toContain("Calories need your weight, so this uses an average of 70 kg");
+    expect(text()).toContain("your weight, 70 kg");
   });
 
   it("asks for a weight when there is none, and never talks about food", async () => {
