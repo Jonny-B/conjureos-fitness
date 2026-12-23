@@ -224,6 +224,79 @@ describe("red-flag words (F9)", () => {
     await tap("Send it to the coach");
     expect(onSubmit).toHaveBeenCalledWith([{ id: "w_pain", question: "Any aches?", value: "felt dizzy at the end" }]);
   });
+
+  it("an answer is read with the question it answers (M2)", async () => {
+    const { CoachCheckinForm } = await import("../components/CoachCheckinForm");
+    const { workoutQuestions } = await import("../features/coach/questions");
+    complete.mockResolvedValue('["w_difficulty","w_pain"]');
+    const session = { id: "s", date: "2026-10-05", planned: [], actual: [], reprompts: [], completedAt: "2026-10-05T10:00:00Z" };
+    const questions = await workoutQuestions(session as never, []);
+    const onSubmit = vi.fn();
+    await render(<CoachCheckinForm questions={questions} busy={false} onSubmit={onSubmit} onSkip={() => {}} />);
+    type(container.querySelector("textarea")!, "my chest");
+    await tap("Send to coach");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+
+    await tap("Go back");
+    type(container.querySelector("textarea")!, "my legs, a bit");
+    await tap("Send to coach");
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("a yes to the coach's own question about chest pain stops (M2)", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      { role: "user", content: "That run was hard" },
+      { role: "assistant", content: "Good work. Did you feel any chest pain or dizziness?" },
+    ]);
+    await openCoach();
+    type(draft(), "yes, a bit");
+    await tap("Send");
+    expect(complete).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+  });
+
+  it("so does the coach's own option, once it is picked (M2)", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      {
+        role: "assistant",
+        content: "",
+        proposal: { question: "What stopped you?", type: "single", options: [{ label: "Chest pain" }, { label: "Tired legs" }] },
+      },
+    ]);
+    await openCoach();
+    await tap("Chest pain");
+    await tap("Send to coach");
+    expect(complete).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+  });
+
+  it("the notice comes into view and takes the focus (S5)", async () => {
+    const seen: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      seen.push(this);
+    };
+    await openCoach();
+    type(draft(), "My chest hurts");
+    await tap("Send");
+    const notice = container.querySelector("[role='alert']")!;
+    expect(seen).toContain(notice);
+    expect(document.activeElement).toBe(notice);
+  });
+
+  it("asking the last question again closes the notice and keeps the words (S4)", async () => {
+    files["coach-chat.json"] = JSON.stringify([{ role: "user", content: "How am I doing?" }]);
+    const out = pending();
+    await openCoach();
+    type(draft(), "My chest hurts when I run");
+    await tap("Send");
+    await tap("Try again");
+    expect(container.querySelector("[role='alert']")).toBeNull();
+    expect(draft().value).toBe("My chest hurts when I run");
+    await out.answer("Well.");
+    expect(draft().value).toBe("My chest hurts when I run");
+    expect(said("assistant")).toEqual(["Well."]);
+  });
 });
 
 describe("leaving the tab while the coach is answering (F26)", () => {

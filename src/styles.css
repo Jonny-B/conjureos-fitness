@@ -3428,7 +3428,10 @@ input[type="date"].text-input {
 }
 .coach-unanswered .link-btn { flex: none; min-height: 44px; }
 /* Red-flag words: read this before anything goes to the coach. */
-.stop-notice { margin: 8px 0 12px; font-size: 14px; }
+.stop-notice { flex: none; margin: 8px 0 12px; font-size: 14px; scroll-margin-top: 8px; }
+.stop-notice:focus { outline: none; }
+/* Under the notice the message box scrolls with the page instead of covering it. */
+.stop-notice + .coach-input-row { position: static; }
 .stop-notice p { margin: 6px 0 0; color: var(--text); }
 .stop-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .stop-notice-actions .btn { flex: 1; min-height: 44px; }

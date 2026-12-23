@@ -71,7 +71,7 @@ export function CoachScreen({
       if (!running) {
         if (first) {
           setDraft(first);
-          say(first, history, false, () => setDraft(""));
+          say(first, history, false, () => setDraft(""), "");
         }
         return;
       }
@@ -162,14 +162,15 @@ export function CoachScreen({
     setBusy(false);
   };
 
-  /** The person's own words, on their way to the coach: red-flag symptoms stop here first. */
-  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, typed = text) => {
+  /** The person's own words, on their way to the coach: red-flag symptoms stop here first,
+   *  read with what the coach last asked. */
+  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, asked = lastAsked(base)) => {
     const send = () => {
       setStopped(null);
       onSend();
       void ask(text, base, answering);
     };
-    if (detectStopSymptom(typed)) setStopped({ send });
+    if (detectStopSymptom(text, asked)) setStopped({ send });
     else send();
   };
 
@@ -183,6 +184,7 @@ export function CoachScreen({
   /** Ask the last question again, still as an answer when it answered a proposal. */
   const askAgain = () => {
     if (messages == null || busy) return;
+    setStopped(null);
     void ask(null, messages, Boolean(messages[messages.length - 2]?.proposal));
   };
 
@@ -202,7 +204,7 @@ export function CoachScreen({
     const parts = [...picks];
     if (otherText.trim()) parts.push(otherText.trim());
     if (parts.length === 0) return;
-    say(parts.join("; "), messages, true, undefined, otherText);
+    say(parts.join("; "), messages, true);
   };
 
   const declineProposal = () => {
@@ -302,6 +304,12 @@ export function CoachScreen({
       </div>
     </div>
   );
+}
+
+/** What the coach said or asked last, when nothing has been said since. */
+function lastAsked(items: CoachChatItem[]): string {
+  const last = items[items.length - 1];
+  return last?.role === "assistant" ? `${last.content}\n${last.proposal?.question ?? ""}` : "";
 }
 
 /** An interactive plan-change proposal — choice chips + free text + decline. */

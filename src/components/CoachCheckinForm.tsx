@@ -48,7 +48,7 @@ export function CoachCheckinForm({
 
   const submit = () => {
     const answers = collect();
-    if (detectStopSymptom(answers.filter((a) => a.scale == null).map((a) => a.value).join("\n"))) setStopped(true);
+    if (answers.some((a) => a.scale == null && detectStopSymptom(a.value, a.question))) setStopped(true);
     else onSubmit(answers);
   };
 
