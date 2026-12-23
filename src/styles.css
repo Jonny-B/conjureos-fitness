@@ -2501,7 +2501,8 @@ button.home-card {
 button.home-card:hover {
   border-color: var(--accent);
 }
-.unfinished-card h2 {
+.unfinished-card h2,
+.ruled-out-card h2 {
   margin: 2px 0;
   font-size: 18px;
 }

@@ -495,7 +495,7 @@ export interface BenchmarkPoint {
   value: number;
   /** ISO timestamp. */
   at: string;
-  /** The WorkoutSession this measurement came from. */
+  /** The WorkoutSession this measurement came from. Absent when it was typed in. */
   sessionId?: string;
 }
 
@@ -563,6 +563,8 @@ export interface WorkoutProgram {
   analysisCursor?: number;
   /** ISO timestamp of the last adaptation pass. Absent on older plans and until the first pass. */
   analyzedAt?: string;
+  /** A first benchmark result is saved and the workouts are not sized to it yet. */
+  calibrationDue?: boolean;
   /**
    * The group the user is currently working through (see ProgramWorkout.group).
    * Groups replace "weeks" — no dates, no falling behind: finish the group,

@@ -20,6 +20,7 @@ import { CHAT_AGREEMENT_NOT_SAVED } from "./features/chatConsentCopy";
 import { todayISO } from "./features/diary";
 import {
   archivePlan,
+  calibrateIfDue,
   commitNewPlan,
   loadPlan,
   modifyPlanInPlace,
@@ -332,6 +333,13 @@ export function App() {
       alive = false;
     };
   }, []);
+
+  // The app was closed before the workouts were sized to a first benchmark result.
+  useEffect(() => {
+    if (consent !== "yes" || !ready || !plan?.program?.calibrationDue) return;
+    void calibrateIfDue(plan).then((next) => setPlan((cur) => (cur?.id === plan.id ? next : cur)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, [consent, ready]);
 
   // Whether today's coach check-in exists (drives the evening banner).
   useEffect(() => {

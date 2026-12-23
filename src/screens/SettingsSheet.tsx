@@ -4,7 +4,9 @@ import { DEFAULT_PROFILE, type Goals, type Plan, type Profile } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { saveProgram } from "../features/plan/planService";
+import { ruledOutIn } from "../features/plan/refit";
 import { ProgramEditor } from "../components/ProgramEditor";
+import { RuledOutCard } from "../components/RuledOutCard";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { clearAllHistories, clearHistory, visibleHistoryItems } from "../features/resetData";
@@ -130,6 +132,24 @@ export function SettingsSheet({
   };
 
   // Sub-view: the workout-program editor ("Edit workouts") is its own overlay.
+  const ruledOut = view === "program" ? ruledOutIn(plan) : null;
+  if (plan && ruledOut) {
+    return (
+      <div className="sheet-backdrop" onClick={onClose}>
+        <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          <header className="sheet-head">
+            <h2>Edit workouts</h2>
+            <button className="icon-btn" aria-label="Close" onClick={onClose}>
+              <CloseIcon size={20} />
+            </button>
+          </header>
+          <div className="sheet-body">
+            <RuledOutCard plan={plan} ruledOut={ruledOut} onPlanChange={(p) => (p ? onPlanChange(p) : onClose())} />
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (view === "program" && plan?.program) {
     return (
       <ProgramEditor

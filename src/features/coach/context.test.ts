@@ -61,6 +61,20 @@ describe("with no food log", () => {
   });
 });
 
+it("tells the coach nobody trained when numbers were only typed in (bug hunt D8 L10)", async () => {
+  await (await getRepository()).saveWorkoutSession({
+    id: "typed", date: "2026-07-02", planned: [], actual: [], reprompts: [],
+    cardio: { distanceKm: 1.2, durationSec: 1500, source: "manual" }, benchmarkIds: ["b1"], completedAt: "2026-07-02T10:00:00.000Z",
+  });
+  expect(await told(base)).toMatch(/No workouts recorded yet/);
+});
+
+it("tells the coach a plan waits for an OK, and which movement for (bug hunt D8 M1)", async () => {
+  const day = { id: "pw", group: 1, workout: { id: "w", name: "Upper body", exercises: [{ id: "e", name: "Pushups", sets: [] }] } };
+  const plan = { ...withSafety({ injuries: ["shoulder"] }), program: { workouts: [day], benchmarks: [], currentGroup: 1 } };
+  expect(await told(plan)).toMatch(/Upper body: Bodyweight Squats instead of Pushups.*Plan tab/s);
+});
+
 it("lists every benchmark, and which way each gets better", async () => {
   const text = await told({
     ...base,

@@ -80,7 +80,7 @@ Rules:
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
 const CALIBRATION_SYSTEM = `You are a strength coach CALIBRATING a provisional workout program to a user's JUST-MEASURED benchmark results. You are NOT a doctor.
-They completed their benchmark assessment, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
+Their benchmark results are in, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
   { "summary": string,
     "deload"?: boolean,
     "benchmarkKey"?: string,
@@ -214,6 +214,8 @@ function nameOf(program: WorkoutProgram, key: string): string | undefined {
   return undefined;
 }
 
+const aboutInjury = (reason: string) => reason.endsWith("conflicts with a declared injury");
+
 function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
   if (part.deload) return "There is no added weight in your program to ease off.";
   const c = part.changes[0];
@@ -247,18 +249,21 @@ export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
   const next = applyAdjustment(program, adj);
   if (JSON.stringify(next) === before) return { program: null, notDone };
 
-  // Only what this change brings in counts: a program saved before a check was
-  // tightened can still be adjusted.
-  const injuries = plan.safety.injuries ?? [];
+  // Only what this change brings in counts, so a program saved before a check was
+  // tightened can still be adjusted. Not for an injury: that waits for the
+  // person's OK on the Plan tab, unless this very change takes it out.
+  const injuries = plan.safety?.injuries ?? [];
   const had = new Set(validateProgram(program, plan.mode, injuries));
-  const added = validateProgram(next, plan.mode, injuries).filter((r) => !had.has(r));
-  if (added.length > 0) {
+  const wrong = validateProgram(next, plan.mode, injuries).filter((r) => aboutInjury(r) || !had.has(r));
+  if (wrong.length > 0) {
     return {
       program: null,
       notDone: [
-        added.some((r) => r.includes("injury"))
-          ? "That would load an injury you told the app about."
-          : "That change did not pass the app's safety checks.",
+        !wrong.some(aboutInjury)
+          ? "That change did not pass the app's safety checks."
+          : [...had].some(aboutInjury)
+            ? "Your plan has something your injuries rule out. Open the Plan tab and OK the change there first."
+            : "That would load an injury you told the app about.",
       ],
     };
   }
@@ -387,7 +392,7 @@ export async function calibrateToBenchmark(
       messages: [
         {
           role: "user",
-          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe newest session above is the benchmark assessment they just completed. Calibrate the prescribed working sets to these measured numbers.`,
+          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe benchmark results above are the first ones: they did the assessment, or typed in numbers they already knew. Calibrate the prescribed working sets to them.`,
         },
       ],
       maxTokens: ADJUST_MAX_TOKENS,

@@ -126,20 +126,21 @@ describe("adjustPlan says what it could not change", () => {
   });
 
   it("refuses a swap into a movement an injury rules out", () => {
-    const out = adjustPlan(planWith({}, ["wrist"]), {
+    const out = adjustPlan(planWith({}, ["neck"]), {
       summary: "x",
-      changes: [{ op: "swap", exerciseKey: "squats", toName: "Plank" }],
+      changes: [{ op: "swap", exerciseKey: "squats", toName: "Overhead Press" }],
     });
     expect(out.program).toBeNull();
     expect(out.notDone.join(" ")).toMatch(/injury/);
   });
 
-  it("a program that already held such a movement can still take a safe change", () => {
+  it("a program that already holds such a movement waits for the person's OK (bug hunt D8 M1)", () => {
     const out = adjustPlan(planWith({}, ["shoulder"]), {
       summary: "x",
       changes: [{ op: "setReps", exerciseKey: "squats", reps: 8 }],
     });
-    expect(out.program).not.toBeNull();
+    expect(out.program).toBeNull();
+    expect(out.notDone.join(" ")).toMatch(/Open the Plan tab/);
   });
 });
 

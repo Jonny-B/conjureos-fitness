@@ -73,6 +73,17 @@ const call = (name: string, params?: unknown) => {
 };
 
 const today = todayISO();
+/** "Know your numbers?" as older versions saved it (bug hunt D8 L10). */
+const TYPED: WorkoutSession = {
+  id: "typed",
+  date: today,
+  planned: [],
+  actual: [],
+  reprompts: [],
+  cardio: { distanceKm: 1.2, durationSec: 1500, source: "manual" },
+  benchmarkIds: ["b1"],
+  completedAt: `${today}T12:00:00.000Z`,
+};
 let seq = 0;
 function session(date: string, extra: Partial<WorkoutSession> = {}): WorkoutSession {
   seq += 1;
@@ -201,6 +212,23 @@ describe("listWorkouts", () => {
     await expect(call("listWorkouts", { to: "2026-02-30" })).rejects.toThrow(/params\.to must be a real calendar date/);
     await expect(call("listWorkouts", { limit: 0 })).rejects.toThrow(/positive/);
     await expect(call("listWorkouts", "yesterday")).rejects.toThrow(/object/);
+  });
+});
+
+describe("benchmark numbers an older version saved as a workout", () => {
+  it("are no workout for anyone who asks", async () => {
+    db.sessions = [TYPED];
+    expect(await call("listWorkouts")).toMatchObject({ workouts: [], value: expect.stringMatching(/^No workouts/) });
+    expect(await call("trainingSummary")).toMatchObject({ workouts: 0, activeDays: 0, minutes: 0, caloriesBurned: 0, distanceKm: 0 });
+  });
+
+  it("while a real test, and a hand entry, still are", async () => {
+    db.sessions = [
+      { ...TYPED, id: "a", workoutId: "w", workoutName: "Test day", planned: [{ reps: 1, durationSec: null, restSec: 0 }] },
+      { ...TYPED, id: "b", workoutId: "w" }, // an older player saved no name
+      session(today, { workoutName: "Walk", source: "manual" }),
+    ];
+    expect((await call("listWorkouts") as { workouts: unknown[] }).workouts).toHaveLength(3);
   });
 });
 

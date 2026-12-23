@@ -13,9 +13,10 @@ import { getRepository } from "../../data/repository";
 import { readJson } from "../../bridge/vfs";
 import { buildDayView, shiftDate, todayISO } from "../diary";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
-import { summarize } from "../workoutHistory";
+import { summarize, trainingSessions } from "../workoutHistory";
 import { describeBenchmark } from "../plan/analyze";
 import { targetsToGoals } from "../plan/planService";
+import { ruledOutIn } from "../plan/refit";
 import { NUTRITION_ENABLED } from "../flags";
 import { INJURY_REGIONS, movementsExcludedFor } from "../safety/injuryExclusions";
 import { loadMemory } from "./memory";
@@ -41,7 +42,7 @@ export async function buildCoachContext(): Promise<CoachContext> {
     repo.getProfile().catch(() => null),
     repo.getGoals().catch(() => ({ ...DEFAULT_GOALS })),
     repo.listWeights().catch(() => [] as WeightEntry[]),
-    repo.listWorkoutSessions(SESSION_WINDOW).catch(() => [] as WorkoutSession[]),
+    trainingSessions(SESSION_WINDOW),
     loadMemory(),
     readJson<Plan[]>(ARCHIVE_PATH, []),
   ]);
@@ -97,6 +98,11 @@ function render(x: {
   const lines: string[] = [];
   lines.push(`Today: ${x.today}.`);
   lines.push(...renderSafety(x.plan, x.profile));
+  const ruledOut = ruledOutIn(x.plan);
+  if (ruledOut)
+    lines.push(
+      `Their plan still holds movements their injuries rule out. The Plan tab lists what replaces them (${ruledOut.changes.join(" ")}) and waits for their OK. Until then no change to the plan can be made: propose none, and send them to the Plan tab.`,
+    );
 
   if (x.plan) {
     const p = x.plan;

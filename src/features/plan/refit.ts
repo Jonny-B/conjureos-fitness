@@ -102,6 +102,26 @@ export function refitPlan(plan: Plan, safety: SafetyIntake): Refit {
   return { safety, goals: goals.length === plan.goals.length ? plan.goals : goals, program, changes };
 }
 
+/** What a plan holds that its own safety answers rule out: saved before the check
+ *  knew the name, or by an older version of the app on another device. */
+export interface RuledOut {
+  /** The same lines `refitPlan` says, for the person to OK before any of it is done. */
+  changes: string[];
+  /** The program workouts (by id) that wait until then. */
+  waiting: ReadonlySet<string>;
+}
+
+/** Null when everything in the plan fits. Changes nothing itself. */
+export function ruledOutIn(plan: Plan | null | undefined): RuledOut | null {
+  if (!plan?.safety?.injuries?.length) return null;
+  const fitted = refitPlan(plan, plan.safety);
+  if (fitted.changes.length === 0) return null;
+  const waiting = (plan.program?.workouts ?? []).filter(
+    (pw, i) => fitted.program?.workouts[i]?.workout !== pw.workout,
+  );
+  return { changes: fitted.changes, waiting: new Set(waiting.map((pw) => pw.id)) };
+}
+
 function refitProgram(
   program: WorkoutProgram,
   injuries: readonly string[],
@@ -110,7 +130,8 @@ function refitProgram(
   const pool = MOVEMENTS.filter((m) => fits(m, injuries));
   /** What each ruled-out exercise became, so it is the same everywhere. */
   const swaps = new Map<string, Movement>();
-  /** A workout's run, by the workout's id, and what to measure in its place. */
+  /** What a workout got in place of its run or its first ruled-out exercise, by the
+   *  workout's id: what to measure when a target is not named like its exercise. */
   const instead = new Map<string, Movement>();
 
   const refitExercises = (w: Workout): Exercise[] => {
@@ -132,6 +153,7 @@ function refitProgram(
         return [];
       }
       if (!before) swaps.set(key, m);
+      if (!instead.has(w.id)) instead.set(w.id, m);
       used.push(m.name);
       said.push(`${m.name} instead of ${e.name}`);
       return [exerciseOf(m, e)];
@@ -173,7 +195,12 @@ function refitProgram(
   for (const b of program.benchmarks) {
     if (benchmarks.includes(b)) continue;
     const measuredIn = program.workouts.find((pw) => idsOf(pw).includes(b.id) && instead.has(pw.workout.id));
-    const m = swaps.get(b.exerciseKey) ?? (measuredIn && instead.get(measuredIn.workout.id));
+    const last = b === program.benchmarks[program.benchmarks.length - 1] && benchmarks.length === 0;
+    const m =
+      swaps.get(b.exerciseKey) ??
+      (measuredIn && instead.get(measuredIn.workout.id)) ??
+      // A program needs one target to be measured by.
+      (last ? pool[0] : undefined);
     const already = m && benchmarks.find((x) => x.exerciseKey === normalizeExerciseKey(m.name));
     const next = m && !benchmarks.some((x) => isNamed(m, x.name)) ? benchmarkOf(m) : null;
     if (next) benchmarks.push(next);

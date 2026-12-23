@@ -6,7 +6,34 @@
  */
 
 import type { ExerciseActual, Profile, SetActual, WorkoutSession } from "../types";
+import { getRepository } from "../data/repository";
 import { fmtLift, fmtSeconds, liftToDisplay, liftToKg } from "./units";
+
+/**
+ * Benchmark numbers somebody typed in ("Know your numbers?"), which older
+ * versions saved as a workout done that day (bug hunt D8 L10). Told apart for
+ * certain: whatever the player saves names its workout, and a hand entry or
+ * another app's names itself, but these carry benchmarks and nothing else.
+ */
+export function isTypedResult(s: WorkoutSession): boolean {
+  return (
+    (s.benchmarkIds?.length ?? 0) > 0 &&
+    !s.workoutId &&
+    !s.workoutName &&
+    !s.source &&
+    s.durationSec == null &&
+    !s.planned?.length &&
+    !s.actual?.length
+  );
+}
+
+/** The workouts somebody did, newest first: the ones that count as training. */
+export async function trainingSessions(limit?: number): Promise<WorkoutSession[]> {
+  const all = await getRepository()
+    .then((repo) => repo.listWorkoutSessions())
+    .catch(() => [] as WorkoutSession[]);
+  return all.filter((s) => !isTypedResult(s)).slice(0, limit);
+}
 
 /** The most recent recorded set for an exercise, across prior sessions. */
 export function lastSetFor(
