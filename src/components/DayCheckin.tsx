@@ -10,6 +10,7 @@ import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../
 import { CheckinReply } from "./CheckinReply";
 import { CoachCheckinForm } from "./CoachCheckinForm";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * End-of-day check-in — banner only (owner decision: no notifications). The
@@ -104,9 +105,10 @@ export function DayCheckinSheet({
     }
   };
 
+  const { layer, dialog } = useDialog("How did your day go?", onClose);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet checkin-sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet checkin-sheet" {...dialog}>
         <header className="sheet-head">
           <h2>How did your day go?</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>

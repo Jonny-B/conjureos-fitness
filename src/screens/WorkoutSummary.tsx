@@ -6,6 +6,7 @@ import { fmtClock, fmtLift, fmtSeconds, kgToLb, liftToDisplay, liftToKg, weightU
 import { CheckIcon } from "../components/icons";
 import { AskFirst } from "../components/AskFirst";
 import { NumberField } from "../components/NumberField";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   workout: Workout;
@@ -167,8 +168,9 @@ function FixSet({
   const [min, setMin] = useState<number | undefined>(Math.floor((set.durationSec ?? 0) / 60));
   const [sec, setSec] = useState<number | undefined>((set.durationSec ?? 0) % 60);
   const durationSec = (min ?? 0) * 60 + (sec ?? 0);
+  const { dialog } = useDialog(`Change a set of ${name}`, onClose);
   return (
-    <div className="pause-overlay" role="dialog" aria-modal="true" aria-label={`Change a set of ${name}`}>
+    <div className="pause-overlay" {...dialog}>
       <div className="pause-card">
         <h2>{name}</h2>
         <div className="set-fields">

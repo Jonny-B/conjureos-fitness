@@ -21,6 +21,7 @@ import {
 import type { AiJournalConsent } from "../types";
 import { chatAgreedOnFile, onChatAgreementChange, withdrawChatAgreement } from "../features/chatConsent";
 import { CHAT_NOT_ALLOWED, CHAT_WITHDRAW_NOT_SAVED, chatAllowedLine } from "../features/chatConsentCopy";
+import { useDialog } from "../hooks/useDialog";
 
 /** Which surface the settings sheet opens on. "program" deep-links straight to
  *  the workout-program editor (e.g. from the Plan tab's "Edit workouts"). */
@@ -73,6 +74,8 @@ export function SettingsSheet({
   const [chatWithdrawNotSaved, setChatWithdrawNotSaved] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   useScrollLock();
+  // The program editor is its own dialog; these two are drawn here.
+  const { layer, dialog } = useDialog(view === "program" ? "Edit workouts" : "Settings", onClose);
 
   // Read from the file, and again after every answer given in this session
   // (the Chat sheet can be up over Settings).
@@ -135,8 +138,8 @@ export function SettingsSheet({
   const ruledOut = view === "program" ? ruledOutIn(plan) : null;
   if (plan && ruledOut) {
     return (
-      <div className="sheet-backdrop" onClick={onClose}>
-        <div className="sheet" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet-backdrop" {...layer}>
+        <div className="sheet" {...dialog}>
           <header className="sheet-head">
             <h2>Edit workouts</h2>
             <button className="icon-btn" aria-label="Close" onClick={onClose}>
@@ -168,8 +171,8 @@ export function SettingsSheet({
   }
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <header className="sheet-head">
           <h2>Settings</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>

@@ -39,6 +39,7 @@ import { metaLine } from "./WorkoutRunner";
 import { toIntInRange } from "../features/num";
 import { weekExerciseProgress, type WeekExerciseProgress } from "../features/exercise";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "../features/flags";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Plan hub — the home for the user's plan, tracking + coaching, condensing what
@@ -581,6 +582,8 @@ function EvalEntrySheet({
   const [typed, setTyped] = useState<Record<string, number | undefined>>({});
   const [busy, setBusy] = useState(false);
 
+  const { layer, dialog, close } = useDialog("Enter your results", onClose, busy);
+
   const numOf = (key: string): number => typed[key] ?? 0;
 
   const entries = (): ManualBenchmarkEntry[] =>
@@ -625,11 +628,11 @@ function EvalEntrySheet({
   );
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet entry-edit" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet entry-edit" {...dialog}>
         <header className="sheet-head">
           <h2>Enter your results</h2>
-          <button className="link-btn" onClick={onClose}>
+          <button className="link-btn" disabled={busy} onClick={close}>
             Cancel
           </button>
         </header>

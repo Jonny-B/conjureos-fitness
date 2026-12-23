@@ -63,3 +63,18 @@ it("says it could not clear, and clears on another try", async () => {
   expect(row().textContent).not.toContain("could not");
   expect(files.has("coach.json")).toBe(false);
 });
+
+it("the second tap of a double tap clears nothing", async () => {
+  failing = false;
+  files.set("coach.json", "{}");
+  const press = () =>
+    act(async () => void row().querySelector("button")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  await press();
+  await press();
+  expect(row().textContent).toContain("Tap to confirm");
+  expect(files.has("coach.json")).toBe(true);
+  await act(async () => new Promise((r) => setTimeout(r, 520)));
+  await press();
+  expect(row().textContent).toContain("Cleared ✓");
+  expect(files.has("coach.json")).toBe(false);
+});

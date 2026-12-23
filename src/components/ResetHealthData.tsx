@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { clearAllHistories, clearHistory, visibleHistoryItems } from "../features/resetData";
+import { useSureTap } from "../hooks/useSureTap";
 
 /** Reset health data: in Settings, and on the agreement screen for someone who
  *  says no and cannot reach Settings. */
@@ -56,12 +57,14 @@ function ResetRow({
     return () => window.clearTimeout(t);
   }, [state]);
 
-  const click = async () => {
+  const tap = useSureTap();
+  const click = async (e: MouseEvent) => {
     if (state === "idle" || state === "failed") {
+      tap.asked();
       setState("armed");
       return;
     }
-    if (state !== "armed") return;
+    if (state !== "armed" || !tap.sure(e)) return;
     setState("busy");
     try {
       await onClear();
@@ -85,7 +88,7 @@ function ResetRow({
       <button
         className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
         disabled={state === "busy"}
-        onClick={() => void click()}
+        onClick={(e) => void click(e)}
       >
         {state === "idle" || state === "failed" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
       </button>

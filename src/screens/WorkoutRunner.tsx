@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExerciseActual, Plan, Profile, Workout, WorkoutSession } from "../types";
 import { buildSteps, newCardioSession, newSessionFrom } from "../features/workouts";
 import {
@@ -49,6 +49,7 @@ import { fmtClock } from "../features/units";
 import { useKeepCopy } from "../hooks/useKeepCopy";
 import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
 import { useWakeLock } from "../hooks/useWakeLock";
+import { useDialog } from "../hooks/useDialog";
 
 // Shared workout helpers — used by both the Workouts library and the Plan tab's
 // program section, so they live with the runner that all workouts flow through.
@@ -411,21 +412,15 @@ function StrengthPlayer({
       </div>
 
       {paused && !asking && (
-        <div className="pause-overlay" role="dialog" aria-label="Workout paused">
-          <div className="pause-card">
-            <h2>Paused</h2>
-            <button className="btn primary block" onClick={() => setPaused(false)}>
-              Resume
-            </button>
-            {isRepStep(step) && Object.keys(player.entry).length > 0 && (
-              <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
-            )}
-            <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
-            <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
-              Discard workout
-            </button>
-          </div>
-        </div>
+        <PauseCard onResume={() => setPaused(false)}>
+          {isRepStep(step) && Object.keys(player.entry).length > 0 && (
+            <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
+          )}
+          <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
+          <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
+            Discard workout
+          </button>
+        </PauseCard>
       )}
       {asking && (
         <AskFirst
@@ -554,4 +549,20 @@ function useBeep() {
       /* audio is best-effort */
     }
   }, []);
+}
+
+/** Over the player while it is paused. Escape goes back to the workout. */
+function PauseCard({ onResume, children }: { onResume: () => void; children: ReactNode }) {
+  const { dialog } = useDialog("Workout paused", onResume);
+  return (
+    <div className="pause-overlay" {...dialog}>
+      <div className="pause-card">
+        <h2>Paused</h2>
+        <button className="btn primary block" onClick={onResume}>
+          Resume
+        </button>
+        {children}
+      </div>
+    </div>
+  );
 }

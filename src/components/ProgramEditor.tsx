@@ -6,6 +6,7 @@ import { validateProgram } from "../features/plan/validate";
 import { liftToDisplay, liftToKg, weightToDisplay, weightUnit } from "../features/units";
 import { NumberField } from "./NumberField";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   program: WorkoutProgram;
@@ -72,9 +73,10 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
 
   const bench = draft.benchmarks[0];
 
+  const { layer, dialog } = useDialog("Edit workouts", onCancel);
   return (
-    <div className="sheet-backdrop" onClick={onCancel}>
-      <div className="sheet program-editor" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet program-editor" {...dialog}>
         <header className="sheet-head">
           <h2>Edit workouts</h2>
           <button className="icon-btn" aria-label="Close" onClick={onCancel}>

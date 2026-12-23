@@ -23,6 +23,7 @@ import type { Profile } from "../types";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { NumberField } from "./NumberField";
 import { CloseIcon } from "./icons";
+import { useSureTap } from "../hooks/useSureTap";
 
 type Units = Profile["units"];
 
@@ -89,6 +90,7 @@ export function JournalEntrySheet({
   useScrollLock();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const tap = useSureTap();
 
   // Food
   const [qty, setQty] = useState<number | undefined>(1);
@@ -292,7 +294,12 @@ export function JournalEntrySheet({
             <button
               className={`btn ${confirmDelete ? "danger" : "danger-subtle"}`}
               disabled={busy}
-              onClick={() => (confirmDelete ? void del() : setConfirmDelete(true))}
+              onClick={(e) => {
+                if (!confirmDelete) {
+                  tap.asked();
+                  setConfirmDelete(true);
+                } else if (tap.sure(e)) void del();
+              }}
             >
               {confirmDelete ? "Tap to confirm" : "Delete"}
             </button>

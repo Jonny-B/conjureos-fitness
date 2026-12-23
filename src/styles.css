@@ -2130,6 +2130,11 @@ html.modal-open .screen {
   flex-direction: column;
   animation: sheet-up var(--cui-duration-slow) var(--cui-ease-out);
 }
+/* Focus moves here when it opens; the ring belongs on the controls. */
+[role="dialog"]:focus,
+[role="alertdialog"]:focus {
+  outline: none;
+}
 @keyframes sheet-up {
   from {
     transform: translateY(100%);
