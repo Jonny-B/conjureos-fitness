@@ -8,6 +8,13 @@ import { detectStopSymptom, findStopSymptoms } from "./symptomKeywords";
 const PAIN_Q = "Any aches or pain during the session? Say where, or “none”.";
 
 const STOPS = [
+  "I'm 20 weeks pregnant and bleeding a little",
+  "some spotting since yesterday, I'm pregnant",
+  "pregnant with bad stomach cramps after the walk",
+  "I think I'm having contractions",
+  "my waters broke",
+  "the baby hasn't moved today",
+  "the baby is moving less",
   "I'm having chest pain during my workout",
   "My chest hurts",
   "chest is really tight today",
@@ -169,6 +176,12 @@ const STOPS = [
 ];
 
 const PASSES = [
+  "I'm not pregnant",
+  "20 weeks pregnant, no bleeding, feeling great",
+  "no contractions or bleeding, I'm 30 weeks pregnant",
+  "my wife is pregnant so I train at home now",
+  "slow muscle contractions on the way down",
+  "pregnant and my legs are tired",
   // A workout diary.
   "my chest day",
   "Chest day hurt, in a good way",

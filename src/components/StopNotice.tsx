@@ -17,7 +17,8 @@ export function StopNotice({ onContinue, onBack }: { onContinue: () => void; onB
       <strong>Stop and get help first</strong>
       <p>
         What you wrote can be a sign of something serious. If you feel it now, stop exercising. If it is strong, getting
-        worse, or you have chest pain or trouble breathing, call your local emergency number.
+        worse, or you have chest pain, trouble breathing, or bleeding or pain in pregnancy, call your local emergency
+        number.
       </p>
       <p>Your coach is an AI. It can’t check on you or get help for you.</p>
       <div className="stop-notice-actions">

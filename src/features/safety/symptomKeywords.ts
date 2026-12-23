@@ -23,11 +23,16 @@ const PLACE =
 const CANT = "(?:cant|can not|cannot|couldnt|could not|unable to|(?:not|wasnt|isnt|arent) able to|hard(?:er)? to|tough to|difficult to|struggl(?:e|es|ed|ing) to|barely|hardly)";
 const LIMB = "(?:arm|leg|neck|back|foot|feet|ankle|knee|shoulder|hand|wrist|hip|elbow|finger|toe|face|side|head|body)s?";
 
+/** What cannot wait in a pregnancy. */
+const LABOUR =
+  "(?:bleed(?:s|ing)?|bled|spotting|contractions?|(?:stomach|belly|tummy|abdominal|pelvic|bad|severe|strong) (?:cramps?|cramping|pains?))\\b";
+
 export type StopKind = "urgent" | "dizzy" | "vision" | "numb" | "pain" | "injury" | "sick" | "heat";
 
 /**
  * Red-flag wording that puts the message in front of a coach request, by kind.
- * Chest, breathing, heart, fainting and what may be a stroke or bleeding are
+ * Chest, breathing, heart, fainting, a pregnancy in trouble and what may be a
+ * stroke or bleeding are
  * `urgent`: they stop every time.
  */
 export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
@@ -89,6 +94,13 @@ export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
     "(?:cant|can not|cannot|couldnt) (?:speak|talk) (?:properly|right|clearly)",
     "(?:worst|sudden|severe) (?:\\w+ )?headache",
     "cough\\w* (?:up )?(?:\\w+ )?blood",
+    `pregnan\\w*\\b[^]{0,200}?\\b${LABOUR}`,
+    `${LABOUR}[^]{0,200}?\\bpregnan\\w*`,
+    "vaginal bleeding",
+    "(?:having|had|got|getting|feel|feeling|started) (?:\\w+ ){0,2}contractions\\b",
+    "waters? (?:has |have |just )?(?:broke|broken)\\b",
+    "baby (?:\\w+ ){0,2}(?:isnt|is not|hasnt|has not|stopped|less) (?:\\w+ ){0,2}(?:mov|kick)\\w*",
+    "baby (?:is )?(?:moving|kicking) less\\b",
     "blood in (?:my )?(?:pee|urine|wee|stool|poop?)",
     "(?:dark|brown|red|cola|bloody)(?: \\w+)? (?:pee|urine|wee)\\b",
     "(?:pee|urine|wee) (?:\\w+ ){0,3}(?:dark|brown|red|cola)\\b",
@@ -155,7 +167,7 @@ const SAYINGS = new RegExp(
 );
 
 const BODY = "(?:chest|back|knee|shoulder|hip|ankle|joint|muscle|arm|neck|leg|elbow|wrist|jaw|sharp)";
-const TROUBLE = `(?:${BODY} )?(?:pains?|aches?|soreness|swelling|headaches?|cramps?|tightness|stiffness|pressure|discomfort|dizziness|light ?headedness|nausea|numbness|tingling|palpitations|shortness of breath|fainting|vomiting|issues?|problems?|injur(?:y|ies))`;
+const TROUBLE = `(?:${BODY} )?(?:pains?|aches?|soreness|swelling|headaches?|cramps?|tightness|stiffness|pressure|discomfort|dizziness|light ?headedness|nausea|numbness|tingling|palpitations|shortness of breath|fainting|vomiting|bleeding|spotting|contractions?|issues?|problems?|injur(?:y|ies))`;
 /** What may follow words said to be absent. Anything else ("no chest pain until…") is not a denial. */
 const STILL_ABSENT =
   "(?= *(?:$|[,:)/—-]|(?:and|but|or|nor|at all|today|tonight|yesterday|now|this|during|after|when|while|since|for|on|in|with|from|all|throughout|so far|any ?more|any ?longer|whatsoever|anywhere|either|though|lately|recently|because|just|only|i|im|felt|feeling|everything)\\b))";
