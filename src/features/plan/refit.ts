@@ -10,7 +10,8 @@
 import type { Benchmark, Exercise, Plan, PlanGoal, ProgramWorkout, SafetyIntake, Workout, WorkoutProgram } from "../../types";
 import { newId } from "../../data/id";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
-import { isExerciseExcluded, isRunExcluded } from "../safety/injuryExclusions";
+import { isExerciseExcluded, isNoteExcluded, isRunExcluded } from "../safety/injuryExclusions";
+import { workoutSurfaceHidden } from "../safety/intakeGate";
 import { currentGroup } from "./groups";
 
 /** One gentle movement, with what a set of it is and what a first target is. */
@@ -28,7 +29,7 @@ interface Movement {
 const MOVEMENTS: readonly Movement[] = [
   { name: "Bodyweight Squats", word: "squat", reps: 12, target: 30 },
   { name: "Wall Push-ups", word: "push", reps: 12, target: 25 },
-  { name: "Glute Bridge", word: "bridge", reps: 12, target: 30 },
+  { name: "Glute Bridge", word: "bridge", reps: 12, target: 30, avoid: ["hip"] },
   { name: "Dead Bug", word: "bug", reps: 10, target: 20 },
   { name: "Plank", word: "plank", holdSec: 30, target: 60, avoid: ["shoulder", "elbow"] },
   { name: "Standing Side Leg Lifts", word: "side leg", reps: 12, target: 25, avoid: ["hip", "ankle"] },
@@ -102,6 +103,31 @@ export function refitPlan(plan: Plan, safety: SafetyIntake): Refit {
   return { safety, goals: goals.length === plan.goals.length ? plan.goals : goals, program, changes };
 }
 
+/** What a plan holds that its own safety answers rule out: saved before the check
+ *  knew the name, or by an older version of the app on another device. */
+export interface RuledOut {
+  /** The same lines `refitPlan` says, for the person to OK before any of it is done. */
+  changes: string[];
+  /** The program workouts (by id) that wait until then. */
+  waiting: ReadonlySet<string>;
+  /** Their answers mean a plan without workouts (safety/intakeGate.ts) and this one
+   *  has them: all of them wait, for the plan to be built again in Edit plan. */
+  noWorkouts?: boolean;
+}
+
+/** Null when everything in the plan fits. Changes nothing itself. */
+export function ruledOutIn(plan: Plan | null | undefined): RuledOut | null {
+  if (plan?.program?.workouts.length && plan.mode !== "logging_only" && workoutSurfaceHidden(plan))
+    return { changes: [], waiting: new Set(plan.program.workouts.map((pw) => pw.id)), noWorkouts: true };
+  if (!plan?.safety?.injuries?.length) return null;
+  const fitted = refitPlan(plan, plan.safety);
+  if (fitted.changes.length === 0) return null;
+  const waiting = (plan.program?.workouts ?? []).filter(
+    (pw, i) => fitted.program?.workouts[i]?.workout !== pw.workout,
+  );
+  return { changes: fitted.changes, waiting: new Set(waiting.map((pw) => pw.id)) };
+}
+
 function refitProgram(
   program: WorkoutProgram,
   injuries: readonly string[],
@@ -110,7 +136,8 @@ function refitProgram(
   const pool = MOVEMENTS.filter((m) => fits(m, injuries));
   /** What each ruled-out exercise became, so it is the same everywhere. */
   const swaps = new Map<string, Movement>();
-  /** A workout's run, by the workout's id, and what to measure in its place. */
+  /** What a workout got in place of its run or its first ruled-out exercise, by the
+   *  workout's id: what to measure when a target is not named like its exercise. */
   const instead = new Map<string, Movement>();
 
   const refitExercises = (w: Workout): Exercise[] => {
@@ -118,8 +145,9 @@ function refitProgram(
     const said: string[] = [];
     const exercises = w.exercises.flatMap((e): Exercise[] => {
       if (!isExerciseExcluded(e.name, injuries)) {
-        if (!e.notes || !isExerciseExcluded(e.notes, injuries)) return [e];
+        if (!e.notes || !isNoteExcluded(e.notes, injuries)) return [e];
         const { notes: _drop, ...rest } = e;
+        said.push(`the note on ${e.name} is taken off`);
         return [rest];
       }
       const key = normalizeExerciseKey(e.name);
@@ -131,10 +159,13 @@ function refitProgram(
         return [];
       }
       if (!before) swaps.set(key, m);
+      if (!instead.has(w.id)) instead.set(w.id, m);
       used.push(m.name);
       said.push(`${m.name} instead of ${e.name}`);
       return [exerciseOf(m, e)];
     });
+    if (said.length && [w.summary, w.description].some((text) => text && isNoteExcluded(text, injuries)))
+      said.push("its description is taken off");
     if (said.length) say(`${w.name}: ${said.join(", ")}.`);
     return exercises;
   };
@@ -154,7 +185,7 @@ function refitProgram(
     if (exercises.every((e, i) => e === w.exercises[i]) && exercises.length === w.exercises.length) return w;
     const next = { ...w, exercises };
     for (const text of ["summary", "description"] as const)
-      if (next[text] && isExerciseExcluded(next[text], injuries)) delete next[text];
+      if (next[text] && isNoteExcluded(next[text], injuries)) delete next[text];
     return next;
   };
 
@@ -170,7 +201,12 @@ function refitProgram(
   for (const b of program.benchmarks) {
     if (benchmarks.includes(b)) continue;
     const measuredIn = program.workouts.find((pw) => idsOf(pw).includes(b.id) && instead.has(pw.workout.id));
-    const m = swaps.get(b.exerciseKey) ?? (measuredIn && instead.get(measuredIn.workout.id));
+    const last = b === program.benchmarks[program.benchmarks.length - 1] && benchmarks.length === 0;
+    const m =
+      swaps.get(b.exerciseKey) ??
+      (measuredIn && instead.get(measuredIn.workout.id)) ??
+      // A program needs one target to be measured by.
+      (last ? pool[0] : undefined);
     const already = m && benchmarks.find((x) => x.exerciseKey === normalizeExerciseKey(m.name));
     const next = m && !benchmarks.some((x) => isNamed(m, x.name)) ? benchmarkOf(m) : null;
     if (next) benchmarks.push(next);

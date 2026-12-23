@@ -1,8 +1,10 @@
-import { isAssumedWeight } from "../features/calories";
+import { isGiven } from "../features/profile";
 import { useEffect, useRef, useState } from "react";
+import { reportSaveFailure } from "../data/saveFailure";
 import type {
   ActivityLevel,
   AgeBand,
+  BodyStat,
   ExperienceLevel,
   GoalDirection,
   Plan,
@@ -13,6 +15,8 @@ import type {
 } from "../types";
 import { INJURY_REGIONS } from "../features/safety/injuryExclusions";
 import { requiresLoggingOnly, resolveSafeMode } from "../features/safety/intakeGate";
+import { alsoTold, notInPlan, toldSafety } from "../features/safety/toldSafety";
+import { toldAsIf } from "../components/NotInPlan";
 import { activityForDaysPerWeek, daysPerWeekForActivity, deriveDirection, recommendGoals } from "../features/goals";
 import { fmtSeconds } from "../features/units";
 import { shiftDate, todayISO } from "../features/diary";
@@ -33,7 +37,7 @@ import { getRepository } from "../data/repository";
 import type { PlanInput } from "../features/plan/model";
 import { modeHasWorkouts, modeTracksFood } from "../features/plan/model";
 import type { PlanEdit, WizardBody } from "../features/plan/planService";
-import { AGE_FOR_BAND, decidePlanEdit } from "../features/plan/planService";
+import { decidePlanEdit } from "../features/plan/planService";
 import { refitPlan } from "../features/plan/refit";
 import type { ExerciseSet, ProgramWorkout } from "../types";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "../features/flags";
@@ -62,6 +66,8 @@ interface Props {
    * workout progress, recompute calories). Absent → create mode as before.
    */
   editPlan?: Plan | null;
+  /** Edit mode: open on the safety answers, which is what they came to change. */
+  atAnswers?: boolean;
   /** Commit an in-place modification (edit mode, non-forking change). */
   onModify?: (body: WizardBody, patch: PlanEdit) => void;
 }
@@ -116,11 +122,11 @@ const EATER_ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
  * plan or patches the existing one — which is why edit mode needs `onModify`
  * alongside `onComplete`.
  */
-export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, onModify }: Props) {
+export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, atAnswers, onModify }: Props) {
   const editMode = !!editPlan;
   // In edit mode the liability was already acked on the original plan, so skip
   // the disclaimer gate and open on the first real question.
-  const [step, setStep] = useState<Step>(editMode ? "mode" : "disclaimer");
+  const [step, setStep] = useState<Step>(editMode ? (atAnswers ? "safety" : "mode") : "disclaimer");
 
   // Step 1 — mode + free-text goal prefill from the plan being edited.
   const [weeklyExerciseDays, setWeeklyExerciseDays] = useState<number>(editPlan?.weeklyExerciseDays ?? 0);
@@ -141,13 +147,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     return existing ?? "both";
   });
   // Step 2 (safety intake) — age is a number now; the band is derived.
-  // Prefill every body-stat field from the existing profile so nothing entered
-  // in the cog is lost or re-typed; fall back to the same defaults as before
-  // when there's no profile yet.
+  // Prefill every body-stat field the person gave before; the rest is asked,
+  // never filled in for them.
   const given = editPlan?.safety;
-  // Not the numbers a profile was filled in with when none had been given.
-  const stats = isAssumedWeight([], profile ?? null) ? null : profile;
-  const [age, setAge] = useState<number | undefined>(stats?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
+  const own = <K extends BodyStat>(stat: K) => (isGiven(profile, stat) ? profile![stat] : undefined);
+  const [age, setAge] = useState<number | undefined>(own("age"));
   const [pregnant, setPregnant] = useState(given?.pregnant ?? false);
   const [cardiacFlag, setCardiacFlag] = useState(given?.cardiacFlag ?? false);
   const [injuries, setInjuries] = useState<Set<string>>(new Set(given?.injuries));
@@ -164,10 +168,10 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(profile?.experienceLevel ?? "beginner");
   const [equipment, setEquipment] = useState("");
   const [unitPref, setUnitPref] = useState<Profile["units"]>(profile?.units ?? units);
-  const [heightCm, setHeightCm] = useState<number | undefined>(stats?.heightCm);
-  const [weightKg, setWeightKg] = useState<number | undefined>(stats?.weightKg);
+  const [heightCm, setHeightCm] = useState<number | undefined>(own("heightCm"));
+  const [weightKg, setWeightKg] = useState<number | undefined>(own("weightKg"));
   const [goalWeightKg, setGoalWeightKg] = useState<number | undefined>(profile?.goalWeightKg);
-  const [sex, setSex] = useState<Sex>(profile?.sex ?? "female");
+  const [sex, setSex] = useState<Sex | undefined>(own("sex"));
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile?.activityLevel ?? "moderate");
   // No lose/maintain/gain selector — the goal weight vs current weight already
   // says it. Below = lose, above = gain, blank/equal = maintain.
@@ -193,6 +197,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [stage, setStage] = useState<PlanStage | null>(null);
   const [tweakOpen, setTweakOpen] = useState(false);
   const [tweakText, setTweakText] = useState("");
+  /** Every tweak asked for so far. */
+  const [tweaks, setTweaks] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   // "Rebuild workouts" (program-only retry when the goals are AI but the
   // workouts fell back to the starter template).
@@ -223,7 +229,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     }
   };
 
-  const ageBand = ageToBand(age ?? 30);
+  // Continue waits for an age; until then, what the plan was made with.
+  const ageBand = age != null ? ageToBand(age) : (given?.ageBand ?? "18_39");
   // Activity is DERIVED from training days for workout modes — asking "how
   // active are you" next to "how many days will you train" was a duplicate.
   // The explicit chips remain only for food-only plans (no days/week there).
@@ -236,6 +243,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     injuries: [...injuries],
     activityLevel: effectiveActivity,
   };
+  // What they wrote about their body that is not ticked, here and in a tweak.
+  const tweaked = notInPlan(toldSafety(`${tweaks}\n${tweakText}`), { safety: intake });
+  const wrote = alsoTold(notInPlan(toldSafety(goalText), { safety: intake }), tweaked);
   const gated = requiresLoggingOnly(intake);
   const effectiveMode = resolveSafeMode(mode, intake);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -244,10 +254,10 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   /** Calorie target computed from the profile (Mifflin) — the app owns this, so
    *  a plan is never rejected just because the AI omitted the number. */
   const localCalorieTarget = (): number | null => {
-    if (!tracksFood || heightCm == null || weightKg == null) return null;
+    if (!tracksFood || age == null || sex == null || heightCm == null || weightKg == null) return null;
     const p: Profile = {
       sex,
-      age: age ?? 30,
+      age,
       heightCm,
       weightKg,
       activityLevel: effectiveActivity,
@@ -318,12 +328,12 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     if (!isModify) void runPreview();
   };
 
-  const inputsValid = tracksFood ? heightCm != null && weightKg != null : true;
+  const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
   /** The body stats to reconcile into the profile on commit (shared by the
    *  new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    sex: tracksFood ? sex : undefined,
+    sex,
     heightCm: tracksFood ? heightCm : undefined,
     weightKg,
     goalWeightKg: tracksFood && direction !== "maintain" ? goalWeightKg : undefined,
@@ -335,26 +345,44 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     units: unitPref,
   });
 
+  /** Save once, however often the button is pressed: a second Start plan
+   *  archived the plan the first had just made. */
+  const saving = useRef(false);
+  const saveOnce = async (save: () => unknown) => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await save();
+    } catch (err) {
+      reportSaveFailure("your plan", err);
+    } finally {
+      saving.current = false;
+    }
+  };
+
   const start = () => {
     if (!preview) return;
     const plan: Plan = {
       ...preview.plan,
+      safetyAsked: true,
       liability: { acknowledged: true, acceptedAt: new Date().toISOString(), appVersion: APP_VERSION },
       // Asked only when the plan has no workouts. 0 means "not tracking" —
       // store it as absent rather than a zero target.
       ...(!hasWorkouts && weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    onComplete(plan, buildBody());
+    void saveOnce(() => onComplete(plan, buildBody()));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */
   const commitModify = () => {
-    onModify?.(buildBody(), {
-      endDate,
-      durationWeeks: weeksBetween(startDate, endDate),
-      ...(hasWorkouts ? { daysPerWeek } : { weeklyExerciseDays }),
-      safety: intake,
-    });
+    void saveOnce(() =>
+      onModify?.(buildBody(), {
+        endDate,
+        durationWeeks: weeksBetween(startDate, endDate),
+        ...(hasWorkouts ? { daysPerWeek } : { weeklyExerciseDays }),
+        safety: intake,
+      }),
+    );
   };
 
   return (
@@ -380,6 +408,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 <button
                   key={c.mode}
                   className={`mode-card${mode === c.mode ? " active" : ""}`}
+                  aria-pressed={mode === c.mode}
                   onClick={() => setMode(c.mode)}
                 >
                   <span className="mode-card-title">
@@ -428,13 +457,25 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           <p className="muted small">
             Everything about your body in one place. To build your plan, the AI is told which
             movements your injuries rule out, whether you are 60 or older, and whether the plan is
-            without workouts. The coach is told your safety answers and weight when you talk to it.
+            without workouts. When you talk to the coach or check in, it is told your injuries,
+            your weigh-ins, and whether you are pregnant, have a heart condition or are under 18.
           </p>
 
           <div className="form-grid">
             <AgeField age={age} onChange={setAge} />
-            <SexField sex={sex} onChange={setSex} />
+            <SexField sex={sex} onChange={setSex} optional={!tracksFood} />
           </div>
+          {age == null && (
+            <>
+              <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
+              {/* Kept from before it was noted who gave it: theirs only if they say so. */}
+              {editMode && profile && (
+                <button type="button" className="btn age-same" onClick={() => setAge(profile.age)}>
+                  I’m {profile.age}
+                </button>
+              )}
+            </>
+          )}
 
           {tracksFood && (
             <>
@@ -482,11 +523,12 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
           <div className="field">
             <span className="field-label">Any injuries to work around?</span>
-            <div className="chip-row">
+            <div className="chip-row" role="group" aria-label="Any injuries to work around?">
               {INJURY_REGIONS.map((r) => (
                 <button
                   key={r.id}
                   className={`chip${injuries.has(r.id) ? " active" : ""}`}
+                  aria-pressed={injuries.has(r.id)}
                   onClick={() => toggleInjury(r.id)}
                 >
                   {r.label}
@@ -506,6 +548,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                   : "Based on your answers we'll keep this to food & habit tracking. Talk to your doctor before adding exercise."}
               </span>
             </div>
+          )}
+
+          {wrote && (
+            <p className="notice" role="status">
+              You wrote something about this in your own words. If {toldAsIf(wrote)}, tick it here: the plan is built on
+              these answers.
+            </p>
           )}
 
           <div className="wizard-nav">
@@ -535,12 +584,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <>
               <div className="field">
                 <span className="field-label">Workout days per week</span>
-                <div className="chip-row">
+                <div className="chip-row" role="group" aria-label="Workout days per week">
                   {DAYS_OPTIONS.map((d) => (
                     <button
                       key={d}
                       type="button"
                       className={`chip${daysPerWeek === d ? " active" : ""}`}
+                      aria-pressed={daysPerWeek === d}
                       onClick={() => setDaysPerWeek(d)}
                     >
                       {d}
@@ -550,12 +600,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
               </div>
               <div className="field">
                 <span className="field-label">Experience level</span>
-                <div className="chip-row">
+                <div className="chip-row" role="group" aria-label="Experience level">
                   {EXPERIENCE_OPTIONS.map((o) => (
                     <button
                       key={o.value}
                       type="button"
                       className={`chip${experienceLevel === o.value ? " active" : ""}`}
+                      aria-pressed={experienceLevel === o.value}
                       onClick={() => setExperienceLevel(o.value)}
                     >
                       {o.label}
@@ -578,12 +629,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           {!hasWorkouts && NUTRITION_ENABLED && (
             <div className="field">
               <span className="field-label">How active is a typical day?</span>
-              <div className="chip-row">
+              <div className="chip-row" role="group" aria-label="How active is a typical day?">
                 {EATER_ACTIVITY_OPTIONS.map((o) => (
                   <button
                     key={o.value}
                     type="button"
                     className={`chip${activityLevel === o.value ? " active" : ""}`}
+                    aria-pressed={activityLevel === o.value}
                     onClick={() => setActivityLevel(o.value)}
                   >
                     {o.label}
@@ -597,12 +649,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           {!hasWorkouts && (
             <div className="field">
               <span className="field-label">Want to move most days?</span>
-              <div className="chip-row">
+              <div className="chip-row" role="group" aria-label="Want to move most days?">
                 {EXERCISE_DAY_OPTIONS.map((d) => (
                   <button
                     key={d}
                     type="button"
                     className={`chip${weeklyExerciseDays === d ? " active" : ""}`}
+                    aria-pressed={weeklyExerciseDays === d}
                     onClick={() => setWeeklyExerciseDays(d)}
                   >
                     {d === 0 ? "Not tracking" : `${d}× a week`}
@@ -783,6 +836,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     className="btn block"
                     onClick={() => {
                       setTweakOpen(false);
+                      setTweaks((all) => `${all}\n${tweakText}`);
                       void runPreview(tweakText.trim());
                       setTweakText("");
                     }}
@@ -790,6 +844,16 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     Regenerate
                   </button>
                 </label>
+              )}
+
+              {tweaked && (
+                <div className="notice not-in-plan" role="status">
+                  <strong>Your plan does not know this yet</strong>
+                  <p>If {toldAsIf(tweaked)}, say so under About you. The plan is built on those answers.</p>
+                  <div className="not-in-plan-actions">
+                    <button className="btn" onClick={() => setStep("safety")}>Change my answers</button>
+                  </div>
+                </div>
               )}
 
               <div className="notice notice-soft disclaimer-inline">

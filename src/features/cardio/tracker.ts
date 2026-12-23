@@ -30,11 +30,15 @@ export interface CardioTrackState {
   gps: boolean;
   /** True when location could not be read (permission denied or unavailable). */
   gpsError: boolean;
+  /** True when half a minute has brought no usable fix: none at all, or only rough ones. */
+  gpsPoor: boolean;
   /** Seconds that were not recorded: the app was closed, or the phone slept. */
   gapSec: number;
 }
 
-const view = (t: Track, gpsError: boolean): CardioTrackState => {
+const GPS_WAIT_MS = 30_000;
+
+const view = (t: Track, gpsError: boolean, waitingSince: number): CardioTrackState => {
   const distanceKm = t.distanceM / 1000;
   const elapsedSec = Math.round(elapsedMs(t, Date.now()) / 1000);
   return {
@@ -47,6 +51,7 @@ const view = (t: Track, gpsError: boolean): CardioTrackState => {
     autoPaused: t.autoPaused,
     gps: t.fixAt > 0,
     gpsError,
+    gpsPoor: t.fixAt === 0 && Date.now() - waitingSince > GPS_WAIT_MS,
     gapSec: Math.round(t.gapMs / 1000),
   };
 };
@@ -61,16 +66,19 @@ export function useGpsTracker(saved?: Track) {
   const trackRef = useRef<Track | null>(null);
   trackRef.current ??= saved ? startClock(resumeAfterGap(saved, Date.now()), Date.now()) : newTrack();
   const gpsErrorRef = useRef(false);
+  const watchedAtRef = useRef(Date.now());
   const unsubRef = useRef<(() => void) | null>(null);
-  const [state, setState] = useState<CardioTrackState>(() => view(trackRef.current!, false));
+  const [state, setState] = useState<CardioTrackState>(() => view(trackRef.current!, false, watchedAtRef.current));
 
   const update = useCallback((next: Track) => {
     trackRef.current = next;
-    setState(view(next, gpsErrorRef.current));
+    setState(view(next, gpsErrorRef.current, watchedAtRef.current));
   }, []);
 
   const watch = useCallback(() => {
-    unsubRef.current ??= watchLocation(
+    if (unsubRef.current) return;
+    watchedAtRef.current = Date.now();
+    unsubRef.current = watchLocation(
       (s) => {
         gpsErrorRef.current = false;
         update(addFix(trackRef.current!, s, Date.now()));

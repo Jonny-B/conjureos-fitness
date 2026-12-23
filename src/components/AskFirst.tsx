@@ -1,4 +1,6 @@
-/** Asks before something is thrown away. */
+import { useDialog } from "../hooks/useDialog";
+
+/** Asks before something is thrown away. Escape throws nothing away. */
 export function AskFirst({
   title,
   body,
@@ -17,8 +19,9 @@ export function AskFirst({
   /** Neither: shown when `onKeep` does something of its own. */
   onCancel?: () => void;
 }) {
+  const { dialog } = useDialog(title, onCancel ?? onKeep);
   return (
-    <div className="pause-overlay" role="alertdialog" aria-modal="true" aria-label={title}>
+    <div className="pause-overlay" {...dialog} role="alertdialog">
       <div className="pause-card">
         <h2>{title}</h2>
         <p className="muted small">{body}</p>

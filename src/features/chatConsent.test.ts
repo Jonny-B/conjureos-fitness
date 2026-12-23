@@ -30,6 +30,7 @@ let failWrites = false;
 let heldWrites: Promise<void> | null = null;
 
 vi.mock("../bridge/vfs", () => ({
+  readText: async (path: string) => files.get(path) ?? null,
   readJson: async <T,>(path: string, fallback: T): Promise<T> => {
     const raw = files.get(path);
     if (raw === undefined) return fallback;

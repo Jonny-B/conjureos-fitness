@@ -26,6 +26,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 }));
 vi.mock("../bridge/vfs", () => ({
   readJson: async (p: string, d: unknown) => (files[p] ? JSON.parse(files[p]!) : d),
+  readText: async (p: string) => files[p] ?? null,
   readJsonToEdit: async (p: string) => (files[p] ? JSON.parse(files[p]!) : null),
   writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
@@ -165,7 +166,7 @@ const chat = () => JSON.parse(files["coach-chat.json"] ?? "[]") as { role: strin
 
 async function openCoach(onPlanChange: (p: Plan) => void = () => {}, initialPrompt?: string) {
   const { CoachScreen } = await import("./CoachScreen");
-  await render(<CoachScreen onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
+  await render(<CoachScreen plan={null} onEditPlan={() => {}} onPlanChange={onPlanChange} initialPrompt={initialPrompt} />);
 }
 const leave = () => render(<div />);
 
@@ -223,6 +224,116 @@ describe("red-flag words (F9)", () => {
     expect(container.querySelector("textarea")!.value).toBe("felt dizzy at the end");
     await tap("Send it to the coach");
     expect(onSubmit).toHaveBeenCalledWith([{ id: "w_pain", question: "Any aches?", value: "felt dizzy at the end" }]);
+  });
+
+  it("an answer is read with the question it answers (M2)", async () => {
+    const { CoachCheckinForm } = await import("../components/CoachCheckinForm");
+    const { workoutQuestions } = await import("../features/coach/questions");
+    complete.mockResolvedValue('["w_difficulty","w_pain"]');
+    const session = { id: "s", date: "2026-10-05", planned: [], actual: [], reprompts: [], completedAt: "2026-10-05T10:00:00Z" };
+    const questions = await workoutQuestions(session as never, [], []);
+    const onSubmit = vi.fn();
+    await render(<CoachCheckinForm questions={questions} busy={false} onSubmit={onSubmit} onSkip={() => {}} />);
+    type(container.querySelector("textarea")!, "my chest");
+    await tap("Send to coach");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+
+    await tap("Go back");
+    type(container.querySelector("textarea")!, "my legs, a bit");
+    await tap("Send to coach");
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("a yes to the coach's own question about chest pain stops (M2)", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      { role: "user", content: "That run was hard" },
+      { role: "assistant", content: "Good work. Did you feel any chest pain or dizziness?" },
+    ]);
+    await openCoach();
+    type(draft(), "yes, a bit");
+    await tap("Send");
+    expect(complete).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+  });
+
+  it("so does the coach's own option, once it is picked (M2)", async () => {
+    files["coach-chat.json"] = JSON.stringify([
+      {
+        role: "assistant",
+        content: "",
+        proposal: { question: "What stopped you?", type: "single", options: [{ label: "Chest pain" }, { label: "Tired legs" }] },
+      },
+    ]);
+    await openCoach();
+    await tap("Chest pain");
+    await tap("Send to coach");
+    expect(complete).not.toHaveBeenCalled();
+    expect(container.querySelector("[role='alert']")).toBeTruthy();
+  });
+
+  it("the notice comes into view and takes the focus (S5)", async () => {
+    const seen: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      seen.push(this);
+    };
+    await openCoach();
+    type(draft(), "My chest hurts");
+    await tap("Send");
+    const notice = container.querySelector("[role='alert']")!;
+    expect(seen).toContain(notice);
+    expect(document.activeElement).toBe(notice);
+  });
+
+  it("once read, it does not come back for more of the same; the chest stops every time (review 2 S2)", async () => {
+    complete.mockResolvedValue("Did it pass?");
+    await openCoach();
+    const write = async (words: string) => {
+      type(draft(), words);
+      await tap("Send");
+    };
+    const notice = () => container.querySelector("[role='alert']");
+    await write("I got dizzy after set 3");
+    expect(notice()).toBeTruthy();
+    await tap("Send it to the coach");
+    for (const more of ["Yes it passed. That's probably why I got dizzy", "No, just the dizziness", "Should I see a doctor about the dizziness?"]) {
+      await write(more);
+      expect(notice(), more).toBeNull();
+    }
+    expect(complete).toHaveBeenCalledTimes(4);
+
+    await write("I threw up, and I'm still dizzy"); // something new beside it
+    expect(notice()).toBeTruthy();
+    await tap("Send it to the coach");
+    for (const urgent of ["my chest hurts", "my chest still hurts", "I can't breathe", "I nearly fainted", "my heart is racing while I sit here"]) {
+      await write(urgent);
+      expect(notice(), urgent).toBeTruthy();
+      await tap("Send it to the coach");
+    }
+
+    // An hour on, or another visit: it is told again.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    await write("dizzy again");
+    now.mockRestore();
+    expect(notice()).toBeTruthy();
+    await leave();
+    await openCoach();
+    await write("so dizzy");
+    expect(notice()).toBeTruthy();
+  });
+
+  it("asking the last question again closes the notice and keeps the words (S4)", async () => {
+    files["coach-chat.json"] = JSON.stringify([{ role: "user", content: "How am I doing?" }]);
+    const out = pending();
+    await openCoach();
+    type(draft(), "My chest hurts when I run");
+    await tap("Send");
+    await tap("Try again");
+    expect(container.querySelector("[role='alert']")).toBeNull();
+    expect(draft().value).toBe("My chest hurts when I run");
+    await out.answer("Well.");
+    expect(draft().value).toBe("My chest hurts when I run");
+    expect(said("assistant")).toEqual(["Well."]);
   });
 });
 
@@ -303,6 +414,25 @@ describe("an AI error (F29)", () => {
   });
 });
 
+it("Leave it as is leaves it, whatever the answer holds, also when asked again", async () => {
+  const onPlanChange = vi.fn();
+  files["coach-chat.json"] = JSON.stringify([
+    { role: "user", content: "my legs are dead" },
+    { role: "assistant", content: "**Easier?**", proposal: { question: "Ease off?", type: "single", options: [{ label: "Yes" }] } },
+  ]);
+  complete.mockRejectedValueOnce(new Error("offline"));
+  await openCoach(onPlanChange);
+  expect(container.textContent).toContain("Easier?");
+  expect(container.textContent).not.toContain("**");
+  await tap("Leave it as is");
+  complete.mockResolvedValueOnce(`Done, lighter squats. ${ADJUST}`);
+  await tap("Try again");
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(plans).toEqual([]);
+  expect(onPlanChange).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Your plan stays as it is.");
+});
+
 describe("a check-in that calls for a change (F11)", () => {
   async function checkin(onPlanChange: (p: Plan) => void) {
     complete.mockImplementation(async (req: { system: string }) =>
@@ -326,6 +456,7 @@ describe("a check-in that calls for a change (F11)", () => {
     const onPlanChange = vi.fn();
     await checkin(onPlanChange);
     expect(container.textContent).toMatch(/Lighter squats/);
+    expect(container.textContent).toMatch(/Squat: 10 to 8 reps/);
     expect(container.textContent).not.toMatch(/Plan updated/);
     expect(plans).toEqual([]);
 

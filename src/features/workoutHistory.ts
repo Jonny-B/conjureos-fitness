@@ -6,7 +6,34 @@
  */
 
 import type { ExerciseActual, Profile, SetActual, WorkoutSession } from "../types";
+import { getRepository } from "../data/repository";
 import { fmtLift, fmtSeconds, liftToDisplay, liftToKg } from "./units";
+
+/**
+ * Benchmark numbers somebody typed in ("Know your numbers?"), which older
+ * versions saved as a workout done that day (bug hunt D8 L10). Told apart for
+ * certain: whatever the player saves names its workout, and a hand entry or
+ * another app's names itself, but these carry benchmarks and nothing else.
+ */
+export function isTypedResult(s: WorkoutSession): boolean {
+  return (
+    (s.benchmarkIds?.length ?? 0) > 0 &&
+    !s.workoutId &&
+    !s.workoutName &&
+    !s.source &&
+    s.durationSec == null &&
+    !s.planned?.length &&
+    !s.actual?.length
+  );
+}
+
+/** The workouts somebody did, newest first: the ones that count as training. */
+export async function trainingSessions(limit?: number): Promise<WorkoutSession[]> {
+  const all = await getRepository()
+    .then((repo) => repo.listWorkoutSessions())
+    .catch(() => [] as WorkoutSession[]);
+  return all.filter((s) => !isTypedResult(s)).slice(0, limit);
+}
 
 /** The most recent recorded set for an exercise, across prior sessions. */
 export function lastSetFor(
@@ -114,27 +141,31 @@ const bestInHistory = (
   return best;
 };
 
+/** Whether it was done as a test, where a time is the stopwatch's. */
+const isTest = (s: Pick<WorkoutSession, "benchmarkId" | "benchmarkIds">) => !!(s.benchmarkId || s.benchmarkIds?.length);
+
 const shortest = (sets: SetActual[]) => Math.min(...sets.map((s) => s.durationSec || Infinity));
 
 /**
  * Personal records set in `session` versus everything in `priorSessions`.
  * Heaviest weight, most reps at bodyweight, or longest hold, whichever the
  * exercise is measured by, when this session beat the prior best. `faster`
- * names the exercises (by key) where the shortest time wins.
+ * names the exercises (by key) where the shortest time wins. Only a test's time
+ * counts for those: anywhere else a short one is an exercise ended early.
  */
 export function detectPRs(
-  session: ExerciseActual[],
+  session: Pick<WorkoutSession, "byExercise" | "benchmarkId" | "benchmarkIds">,
   priorSessions: WorkoutSession[],
-  faster: readonly string[] = [],
+  faster: readonly string[],
 ): PR[] {
   const prs: PR[] = [];
-  for (const ex of session) {
+  for (const ex of session.byExercise ?? []) {
     if (faster.includes(ex.exerciseKey)) {
       const time = shortest(ex.sets);
       const best = shortest(
-        priorSessions.flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
+        priorSessions.filter(isTest).flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
       );
-      if (time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
+      if (isTest(session) && time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
       if (Number.isFinite(time)) continue;
     }
     const maxWeight = Math.max(0, ...ex.sets.map((s) => s.weightKg ?? 0));

@@ -6,6 +6,7 @@ import { fmtClock, fmtLift, fmtSeconds, kgToLb, liftToDisplay, liftToKg, weightU
 import { CheckIcon } from "../components/icons";
 import { AskFirst } from "../components/AskFirst";
 import { NumberField } from "../components/NumberField";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   workout: Workout;
@@ -13,6 +14,8 @@ interface Props {
   units: Profile["units"];
   /** Exercises (by key) where the shortest time is the record. */
   faster: string[];
+  /** The benchmarks it measured, when it was a test. */
+  benchmarkIds: string[];
   /** A set was corrected or taken out. */
   onChange: (byExercise: ExerciseActual[]) => void;
   /** Advance to the calorie-burn estimate step (the terminal save happens there). */
@@ -25,7 +28,7 @@ interface Props {
  * exercise breakdown. Loads prior sessions itself so PRs compare against
  * history that excludes this (not-yet-saved) session.
  */
-export function WorkoutSummary({ workout, byExercise, units, faster, onChange, onContinue, onDiscard }: Props) {
+export function WorkoutSummary({ workout, byExercise, units, faster, benchmarkIds, onChange, onContinue, onDiscard }: Props) {
   const [prior, setPrior] = useState<WorkoutSession[] | null>(null);
   const [asking, setAsking] = useState(false);
   const [fixing, setFixing] = useState<{ ex: number; set: number } | null>(null);
@@ -42,7 +45,7 @@ export function WorkoutSummary({ workout, byExercise, units, faster, onChange, o
   }, []);
 
   const stats = summarize(byExercise);
-  const prs = prior ? detectPRs(byExercise, prior, faster) : [];
+  const prs = prior ? detectPRs({ byExercise, benchmarkIds }, prior, faster) : [];
   const fixed = fixing && byExercise[fixing.ex]?.sets[fixing.set];
   const change = (next: SetActual | null) => {
     if (!fixing) return;
@@ -161,10 +164,13 @@ function FixSet({
 }) {
   const [next, setNext] = useState(set);
   const timed = set.durationSec != null;
-  const min = Math.floor((next.durationSec ?? 0) / 60);
-  const sec = (next.durationSec ?? 0) % 60;
+  // Two numbers until they are saved, so that 90 seconds can be typed as 90.
+  const [min, setMin] = useState<number | undefined>(Math.floor((set.durationSec ?? 0) / 60));
+  const [sec, setSec] = useState<number | undefined>((set.durationSec ?? 0) % 60);
+  const durationSec = (min ?? 0) * 60 + (sec ?? 0);
+  const { dialog } = useDialog(`Change a set of ${name}`, onClose);
   return (
-    <div className="pause-overlay" role="dialog" aria-modal="true" aria-label={`Change a set of ${name}`}>
+    <div className="pause-overlay" {...dialog}>
       <div className="pause-card">
         <h2>{name}</h2>
         <div className="set-fields">
@@ -172,21 +178,11 @@ function FixSet({
             <>
               <label className="set-field">
                 <span>Minutes</span>
-                <NumberField
-                  value={min}
-                  max={1440}
-                  onChange={(n) => setNext({ ...next, durationSec: (n ?? 0) * 60 + sec })}
-                  aria-label="Minutes"
-                />
+                <NumberField value={min} max={1440} onChange={setMin} aria-label="Minutes" />
               </label>
               <label className="set-field">
                 <span>Seconds</span>
-                <NumberField
-                  value={sec}
-                  max={59}
-                  onChange={(n) => setNext({ ...next, durationSec: min * 60 + (n ?? 0) })}
-                  aria-label="Seconds"
-                />
+                <NumberField value={sec} max={86_400} onChange={setSec} aria-label="Seconds" />
               </label>
             </>
           ) : (
@@ -217,8 +213,8 @@ function FixSet({
         </div>
         <button
           className="btn primary block"
-          disabled={timed ? !next.durationSec : next.reps == null}
-          onClick={() => onSave(next)}
+          disabled={timed ? !durationSec : next.reps == null}
+          onClick={() => onSave(timed ? { ...next, durationSec } : next)}
         >
           Save
         </button>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Plan } from "../types";
 import { aiErrorMessage } from "../bridge/ai";
 import { buildCoachContext } from "../features/coach/context";
@@ -7,18 +7,26 @@ import { isAiNotAgreed } from "../features/aiGate";
 import { healthConsentGeneration, stillCollecting } from "../features/healthConsent";
 import type { CoachChatItem, CoachProposal } from "../features/coach/model";
 import {
+  DECLINED,
   MAX_PROPOSAL_ROUNDS,
+  askedIn,
   coachTurnInFlight,
   editCoachHistory,
   hasPendingProposal,
   loadCoachHistory,
   markAnswered,
   runCoachTurn,
+  settleTold,
   toChatMessages,
+  toldNotInPlan,
 } from "../features/coach/thread";
-import { detectStopSymptom } from "../features/safety/symptomKeywords";
+import { findStopSymptoms, type StopKind } from "../features/safety/symptomKeywords";
 import { NUTRITION_ENABLED } from "../features/flags";
+import { NotInPlan } from "../components/NotInPlan";
 import { StopNotice } from "../components/StopNotice";
+
+/** How long the stop notice, once read, stands for the same kind of symptom in this conversation. */
+const READ_FOR_MS = 60 * 60_000;
 
 /**
  * Chat with your trainer — the app-wide coach surface. The coach sees the
@@ -32,10 +40,15 @@ import { StopNotice } from "../components/StopNotice";
  * never in it.
  */
 export function CoachScreen({
+  plan,
   onPlanChange,
+  onEditPlan,
   initialPrompt,
 }: {
+  plan: Plan | null;
   onPlanChange: (plan: Plan) => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan: () => void;
   /** A question submitted from the Plan tab's coach launcher — sent once on
    *  mount so the user lands in an already-started conversation. */
   initialPrompt?: string | null;
@@ -50,6 +63,8 @@ export function CoachScreen({
   const [failed, setFailed] = useState<string | null>(null);
   /** Red-flag words were typed: what sending them would do, once the notice is read. */
   const [stopped, setStopped] = useState<{ send: () => void } | null>(null);
+  /** The kinds of symptom the notice was read about in this open conversation, and when. */
+  const readAbout = useRef(new Map<StopKind, number>());
   const busyRef = useRef(false);
   const sentInitialRef = useRef(false);
   // Consecutive proposals shown this episode; caps the coach's follow-ups.
@@ -71,7 +86,7 @@ export function CoachScreen({
       if (!running) {
         if (first) {
           setDraft(first);
-          say(first, history, false, () => setDraft(""));
+          say(first, history, false, () => setDraft(""), "");
         }
         return;
       }
@@ -130,6 +145,7 @@ export function CoachScreen({
         await editCoachHistory((items) => [...(answering ? markAnswered(items) : items), question]);
       const outcome = await coachChat(toChatMessages(withUser), await buildCoachContext(), {
         answering,
+        declined: answering && withUser[withUser.length - 1]?.content === DECLINED,
         canPropose: roundRef.current < MAX_PROPOSAL_ROUNDS,
       });
       if (!stillCollecting(collecting)) return await unkeep();
@@ -140,7 +156,7 @@ export function CoachScreen({
         ...(outcome.proposal ? { proposal: outcome.proposal } : {}),
       };
       roundRef.current = outcome.proposal ? roundRef.current + 1 : 0;
-      setMessages([...withUser, assistant]);
+      setMessages((items) => [...(items ?? withUser), assistant]);
       // A chat cleared in Settings meanwhile stays cleared.
       await editCoachHistory((items) => (items.length ? [...items, assistant] : items));
       return null;
@@ -162,15 +178,24 @@ export function CoachScreen({
     setBusy(false);
   };
 
-  /** The person's own words, on their way to the coach: red-flag symptoms stop here first. */
-  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, typed = text) => {
+  /** The person's own words, on their way to the coach: red-flag symptoms stop here first,
+   *  read with what the coach last asked. Read once, it does not come back for more of the
+   *  same, or people learn to tap it away; what is urgent stops every time. */
+  const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, asked = askedIn(base[base.length - 1])) => {
     const send = () => {
       setStopped(null);
       onSend();
       void ask(text, base, answering);
     };
-    if (detectStopSymptom(typed)) setStopped({ send });
-    else send();
+    const found = findStopSymptoms(text, asked);
+    const isNew = (k: StopKind) => k === "urgent" || Date.now() - (readAbout.current.get(k) ?? -Infinity) > READ_FOR_MS;
+    if (!found?.kinds.some(isNew)) return send();
+    setStopped({
+      send: () => {
+        for (const k of found.kinds) readAbout.current.set(k, Date.now());
+        send();
+      },
+    });
   };
 
   // Main input: a pending proposal makes a typed message the free-text answer.
@@ -183,6 +208,7 @@ export function CoachScreen({
   /** Ask the last question again, still as an answer when it answered a proposal. */
   const askAgain = () => {
     if (messages == null || busy) return;
+    setStopped(null);
     void ask(null, messages, Boolean(messages[messages.length - 2]?.proposal));
   };
 
@@ -202,13 +228,19 @@ export function CoachScreen({
     const parts = [...picks];
     if (otherText.trim()) parts.push(otherText.trim());
     if (parts.length === 0) return;
-    say(parts.join("; "), messages, true, undefined, otherText);
+    say(parts.join("; "), messages, true);
   };
 
   const declineProposal = () => {
     if (messages == null || busy) return;
     setStopped(null);
-    void ask("Leave my plan as it is for now.", messages, true);
+    void ask(DECLINED, messages, true);
+  };
+
+  const told = useMemo(() => toldNotInPlan(messages ?? [], plan), [messages, plan]);
+  const settle = () => {
+    setMessages((items) => items && settleTold(items));
+    void editCoachHistory(settleTold);
   };
 
   if (messages == null) {
@@ -246,6 +278,7 @@ export function CoachScreen({
           return (
             <Fragment key={i}>
               {m.content && <div className={`coach-msg ${m.role}`}>{m.content}</div>}
+              {told?.at === i && <NotInPlan left={told.left} plan={plan} onEditPlan={onEditPlan} onDismiss={settle} />}
               {m.proposal &&
                 (activeProposal ? (
                   <ProposalCard
@@ -332,6 +365,7 @@ function ProposalCard({
           <button
             key={o.label}
             className={`chip${picks.includes(o.label) ? " selected" : ""}`}
+            aria-pressed={picks.includes(o.label)}
             onClick={() => onToggle(o.label)}
           >
             {o.label}

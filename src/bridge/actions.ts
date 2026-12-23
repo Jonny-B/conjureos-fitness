@@ -51,6 +51,7 @@ import {
 } from "../features/chatConsent";
 import {
   healthAgreementOnFile,
+  healthAgreementGone,
   healthConsentGeneration,
   healthConsentGranted,
   healthConsentOnFile,
@@ -654,7 +655,8 @@ function requireHealthConsent<H extends Record<string, (...args: never[]) => unk
         // ConjureOS asks for a model read only while it reads Chat's file as
         // agreed, and that cannot stand without this one: clear it before
         // refusing, or ConjureOS goes on sending what the conversation holds.
-        await withdrawStaleChatAgreement();
+        // A read that failed is no withdrawal.
+        if (await healthAgreementGone()) await withdrawStaleChatAgreement();
         throw new Error(NEEDS_HEALTH_CONSENT);
       }
       const chatAt = await chatAgreedOnFile();

@@ -12,6 +12,7 @@
 import type {
   Benchmark,
   BenchmarkMetric,
+  BenchmarkPoint,
   Exercise,
   ExerciseSet,
   ProgramWorkout,
@@ -147,14 +148,26 @@ function parseBenchmark(raw: unknown): Benchmark | null {
 /** Efforts held for time: the longer, the better. "Hang clean" is a lift. */
 const HOLD = /\b(planks?|holds?|hollow|hangs?(?!\s+(power|clean|snatch))|wall[\s-]*sits?|l[\s-]*sits?|handstand|balance|isometric)\b/i;
 
+/** Efforts kept up for as long as the person can... */
+const LASTING =
+  /\b(max(imum)?\.? (time|duration)|longest|as long as|how long|duration|endurance|non[\s-]?stop|continuous(ly)?|sustained|uninterrupted|steady|brisk walk|poses?|tread(ing)? water|(single|one)[\s-]leg(ged)? (stand|stance)|\d+[\s-]*(min(ute)?s?|hours?)|(without|no) (taking )?(a |any )?(stop(s|ping)?|walk(s|ing)?|rest(s|ing)?|breaks?|paus(es?|ing))|(to|until) (exhaustion|failure|fatigue))\b/i;
+/** ...unless the name says how much is to be done: then the time is how fast. */
+const SET_AMOUNT =
+  /\b(\d[\d.,]*[\s-]*(k|km|m|mi|yd|kilomet\w+|met(er|re)s?|yards?)\b(?!\s*(\/|per)\s*h)|\d+ (?!min|sec|hour)[a-z-]+s|miles?|laps?|marathon|for time|fastest|time trial|murph|circuit|sprints?)\b/i;
+
 /**
  * Whether a smaller number is the improvement. Read through this, never off the
- * field: older plans have every timed hold saved as "lower is better".
+ * field: older plans have every time saved as "lower is better", a plank and a
+ * jog "without stopping" too.
  */
 export function lowerIsBetter(b: Pick<Benchmark, "name" | "metric" | "lowerIsBetter">): boolean {
-  if (b.metric === "durationSec" && HOLD.test(b.name)) return false;
+  if (b.metric === "durationSec" && (HOLD.test(b.name) || (LASTING.test(b.name) && !SET_AMOUNT.test(b.name)))) return false;
   return b.lowerIsBetter === true;
 }
+
+/** The exercises (by key) whose shortest time is the record. */
+export const fasterWins = (program: WorkoutProgram | null | undefined): string[] =>
+  (program?.benchmarks ?? []).filter((b) => b.metric === "durationSec" && lowerIsBetter(b)).map((b) => b.exerciseKey);
 
 /** The display unit implied by a benchmark's metric — "reps", "kg", "sec",
  *  "km" — used when the model didn't supply one. */
@@ -278,18 +291,47 @@ export function recordBenchmarkResult(
     ...(session.benchmarkIds ?? []),
     ...(session.benchmarkId != null ? [session.benchmarkId] : []),
   ]);
+  return withResults(
+    program,
+    (b) => (tagged.size > 0 && !tagged.has(b.id) ? null : measureSession(b, session)),
+    { at: session.completedAt, sessionId: session.id },
+  );
+}
+
+/** Results somebody already knew and typed in, by benchmark id, in the benchmark's
+ *  own unit. No session stands behind them. */
+export function recordKnownResults(
+  program: WorkoutProgram,
+  known: ReadonlyMap<string, number>,
+  at: string,
+): WorkoutProgram {
+  return withResults(
+    program,
+    (b) => {
+      const v = known.get(b.id);
+      if (v == null || !Number.isFinite(v) || v <= 0) return null;
+      return b.metric === "reps" || b.metric === "durationSec" ? Math.round(v) || null : v;
+    },
+    { at },
+  );
+}
+
+function withResults(
+  program: WorkoutProgram,
+  valueOf: (b: Benchmark) => number | null,
+  from: Omit<BenchmarkPoint, "value">,
+): WorkoutProgram {
   let changed = false;
   const benchmarks = program.benchmarks.map((b) => {
-    if (tagged.size > 0 && !tagged.has(b.id)) return b;
-    const value = measureSession(b, session);
+    const value = valueOf(b);
     if (value == null) return b;
     changed = true;
-    const point = { value, at: session.completedAt, sessionId: session.id };
     return {
       ...b,
       baseline: b.baseline ?? value,
-      measuredAt: b.measuredAt ?? session.completedAt,
-      history: [...b.history, point],
+      measuredAt: b.measuredAt ?? from.at,
+      // One workout is one result, saved again or not.
+      history: [...b.history.filter((p) => !from.sessionId || p.sessionId !== from.sessionId), { value, ...from }],
     };
   });
   return changed ? { ...program, benchmarks } : program;

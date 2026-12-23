@@ -49,12 +49,14 @@ export const weightToKg = (v: number, u: Units) => (u === "imperial" ? lbToKg(v)
 export function liftToDisplay(kg: number, u: Units): number {
   if (u !== "imperial") return Math.round(kg * 100) / 100;
   const lb = kgToLb(kg);
-  const typed = Math.round(lb * 4) / 4;
-  return Math.abs(lb - typed) < 0.01 ? typed : Math.round(lb * 2) / 2;
+  const typed = Math.round(lb * 100) / 100;
+  if (Math.abs(lb - typed) < 3e-6) return typed; // as close as liftToKg keeps it
+  const quarter = Math.round(lb * 4) / 4;
+  return Math.abs(lb - quarter) < 0.01 ? quarter : Math.round(lb * 2) / 2;
 }
 /** A lift in the user's units → kg, fine enough to come back as it was typed. */
 export const liftToKg = (v: number, u: Units) =>
-  u === "imperial" ? Math.round(lbToKg(v) * 1000) / 1000 : v;
+  u === "imperial" ? Math.round(lbToKg(v) * 1e6) / 1e6 : v;
 /** A lift rendered with its unit: "135 lb" / "61.25 kg". */
 export const fmtLift = (kg: number, u: Units) => `${liftToDisplay(kg, u)} ${weightUnit(u)}`;
 

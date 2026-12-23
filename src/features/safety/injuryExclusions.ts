@@ -9,7 +9,8 @@
  *
  * Matching is deliberately name-based: the workout library is name-keyed and has
  * no movement taxonomy, so patterns are the pragmatic mechanism. Case, spaces,
- * hyphens and plurals are ignored ("push-up" catches "Pushups"). Keep patterns
+ * hyphens and plurals are ignored ("push-up" catches "Pushups"), and so is a word
+ * inside a press, raise, row or extension ("Overhead Dumbbell Press"). Keep patterns
  * broad enough to catch naming variants ("squat" catches "Goblet Squat").
  *
  * This ships in the bundle as a typed module (not JSON) so the values are
@@ -36,6 +37,10 @@ export const INJURY_REGIONS: readonly InjuryRegion[] = [
   { id: "hip", label: "Hip" },
   { id: "ankle", label: "Ankle / foot" },
 ] as const;
+
+/** An injury in a sentence: "lower back". */
+export const injuryName = (id: string): string =>
+  INJURY_REGIONS.find((r) => r.id === id)?.label.toLowerCase() ?? id;
 
 /** region id → movement names to exclude, matched by {@link isExerciseExcluded}. */
 export const EXCLUDED_MOVEMENTS: Record<string, readonly string[]> = {
@@ -65,7 +70,35 @@ function words(text: string): string[] {
   );
 }
 
-function matches(name: string[], pattern: string): boolean {
+/** Plain words that only read like a movement: "skip none", "3 days in a row". */
+const PLAIN_WORDS =
+  /\b(?:(?:never|dont|do not|not|no|without) skip(?:ping)?(?! rope)|skip (?:none|no|nothing|any|a|the|my|days?|workouts?|sessions?)|in a row|(?:in|over) the long run|run(?:ning)? (?:through|out of)|jump ?-?start|dip (?:in|into)|clean (?:eating|up|diet|food|meals?)|eat(?:ing)? clean)\b/g;
+
+/** Movements whose name often has a word in the middle: "overhead dumbbell press". */
+const OPENS = /^(?:press|raise|row|extension)$/;
+/** …but not one of these, which makes it another movement: "side leg raise". */
+const ANOTHER = new Set(["leg", "bench", "chest", "calf", "hip", "knee", "to", "and", "or", "with", "then"]);
+
+/** In a note only these may stand in the middle: "overhead dumbbell press", never "shoulders down, press". */
+const EQUIPMENT = /^(?:dumbbell|db|barbell|kettlebell|kb|band|banded|cable|machine|plate|landmine|seated|standing|single|one|arm|strict|light)$/;
+
+function matchesApart(name: string[], pattern: string, inNote: boolean): boolean {
+  const [first, last, more] = words(pattern);
+  if (!first || !last || more || !OPENS.test(last)) return false;
+  return name.some((w, i) => {
+    if (w !== first) return false;
+    const end = name.indexOf(last, i + 1);
+    return end > 0 && end - i <= 3 && !name.slice(i + 1, end).some((between) => (inNote ? !EQUIPMENT.test(between) : ANOTHER.has(between)));
+  });
+}
+
+/** A run that does not say so, unless it says it is something else. */
+const RUNS = new Set(["treadmill", "5k", "10k", "parkrun", "marathon"]);
+const NOT_A_RUN = /^(?:walk|hike|row|bike|bicycle|cycle|cycl|ride|rid|spin|swim|ski|elliptical|erg)/;
+
+function matches(name: string[], pattern: string, inNote = false): boolean {
+  if (matchesApart(name, pattern, inNote)) return true;
+  if (pattern === "run" && name.some((w) => RUNS.has(w)) && !name.some((w) => NOT_A_RUN.test(w))) return true;
   const joined = name.join("");
   const wanted = words(pattern).join("");
   const starts = new Set<number>([0]);
@@ -88,8 +121,26 @@ function matches(name: string[], pattern: string): boolean {
  */
 export function isExerciseExcluded(exerciseName: string, injuries: readonly string[]): boolean {
   if (injuries.length === 0) return false;
-  const name = words(exerciseName);
+  const name = words(exerciseName.toLowerCase().replace(/['’]/g, "").replace(PLAIN_WORDS, " , "));
   return movementsExcludedFor(injuries).some((pattern) => matches(name, pattern));
+}
+
+/** How to do an exercise, in words that are also movements: "press up through your heels",
+ *  "sit up tall", "keep your neck long", "keep it clean". Written "push-up" or "3 push up", it is the movement. */
+const CUES =
+  /(?<!\b(?:a|an|one|each|every|per|\d+) )\b(?:press|push|pull|sit|step|chin) up\b|\b(?:necks?|wrists?)\b(?! (?:curl|extension|flexion|bridge|roll|circle))|\b(?:keep|stay|keeping|staying) (?:\w+ ){0,3}clean\b|\bclean (?:form|reps?|lines?|technique|movement)\b|\brun your (?:hands?|fingers?|palms?)\b|\bcurl (?:your|the) (?:toes?|fingers?|pelvis|hips?|tailbone|spine|ribs?|shoulders?)\b/g;
+/** …and what it says to leave out: "no jumping", "don't let your hips dip". */
+const LEFT_OUT =
+  /\b(?:no|not|avoid(?:ing)?|without|never|dont|do not|instead of|rather than)(?! (?:rest|break|paus|stop)\w*)(?: (?!(?:and|but|then)\b)[\w-]+){1,4}/g;
+
+/** True when a note (or a workout's description) names a movement the injuries rule out. */
+export function isNoteExcluded(note: string, injuries: readonly string[]): boolean {
+  if (injuries.length === 0) return false;
+  let text = note.toLowerCase().replace(/['’]/g, "");
+  for (const plain of [PLAIN_WORDS, CUES, LEFT_OUT]) text = text.replace(plain, " , ");
+  // Phrase by phrase: "lie on your side, raise the top knee" is no side raise.
+  const phrases = text.split(/[.,;:!?()\n]+/).map(words);
+  return movementsExcludedFor(injuries).some((pattern) => phrases.some((p) => matches(p, pattern, true)));
 }
 
 /** A run workout holds no exercises, so its movement is checked by its kind. */

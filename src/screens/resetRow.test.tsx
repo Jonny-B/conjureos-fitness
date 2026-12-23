@@ -102,3 +102,18 @@ it("says when it is not gone from the account yet, and that it will be", async (
   expect(row("Weight history").textContent).toContain("Cleared ✓");
   expect(row("Weight history").querySelector('[role="status"]')).toBeNull();
 });
+
+it("the second tap of a double tap clears nothing", async () => {
+  failing = false;
+  files.set("coach.json", "{}");
+  const press = () =>
+    act(async () => void row().querySelector("button")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  await press();
+  await press();
+  expect(row().textContent).toContain("Tap to confirm");
+  expect(files.has("coach.json")).toBe(true);
+  await act(async () => new Promise((r) => setTimeout(r, 520)));
+  await press();
+  expect(row().textContent).toContain("Cleared ✓");
+  expect(files.has("coach.json")).toBe(false);
+});

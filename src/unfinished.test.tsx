@@ -7,7 +7,8 @@ import { mergeStores } from "./data/mergeStores";
 import { __resetRepository, getRepository } from "./data/repository";
 import { simulate } from "./features/cardio/simulate";
 import { recordHealthConsent } from "./features/healthConsent";
-import { readUnfinished } from "./features/unfinished";
+import type { Plan } from "./types";
+import { readUnfinished, sessionIdFor, type Unfinished } from "./features/unfinished";
 import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount } from "./testing/screen";
 
 let fix: ((s: LocationSample) => void) | null = null;
@@ -113,6 +114,24 @@ describe("a workout in progress", () => {
     expect(text()).not.toContain("Not finished");
   });
 
+  it("says when a safety answer given since rules it out (D8 review 2)", async () => {
+    const plan = (pregnant: boolean) =>
+      ({
+        id: "p", mode: "get_fit", durationWeeks: 4, startDate: "2026-12-14", endDate: "2027-01-10", goals: [], safetyAsked: true,
+        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries: [], activityLevel: "moderate" },
+        liability: { acknowledged: true, acceptedAt: "2026-12-14T00:00:00Z" }, createdAt: "2026-12-14T00:00:00Z",
+      }) as Plan;
+    await (await getRepository()).savePlan(plan(false));
+    await oneSetIn();
+    await tap("Home");
+    expect(text()).toContain("Not finished");
+    expect(text()).not.toContain("does not fit your safety answers");
+    await (await getRepository()).savePlan(plan(true));
+    await reopen(10);
+    expect(text()).toContain("This does not fit your safety answers any more. Open it only to save what you did.");
+    expect(button("Resume")).toBeDefined();
+  });
+
   it("asks before another workout takes its place", async () => {
     await oneSetIn();
     await tap("Workouts");
@@ -194,6 +213,115 @@ describe("a workout in progress", () => {
     expect(readUnfinished()).toBeNull();
     expect(text()).not.toContain("Not finished");
   });
+});
+
+const KEY = "conjure-fitness:unfinished:v1";
+const finish = async () => {
+  await tap(/^Pause/);
+  await act(async () => void button("Hold to finish")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(async () => void (await new Promise((r) => setTimeout(r, 900))));
+};
+
+describe("the same workout in two tabs (bug hunt D8 S3)", () => {
+  /** The other tab: it saves this workout and forgets it, or writes `copy`. */
+  async function otherTab(copy: string | null, tellsThisOne: boolean) {
+    if (copy) localStorage.setItem(KEY, copy);
+    else {
+      const { run, startedAt } = readUnfinished()!;
+      const id = sessionIdFor(startedAt);
+      const done = { id, date: "2026-12-23", workoutName: run.workout.name, planned: [], actual: [], reprompts: [], completedAt: new Date().toISOString() };
+      await (await getRepository()).saveWorkoutSession(done);
+      localStorage.removeItem(KEY);
+    }
+    if (tellsThisOne) await act(async () => void window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
+    await settle();
+  }
+  const other = () => JSON.stringify({ ...readUnfinished()!, startedAt: Date.now() - 1000 });
+
+  for (const own of [true, false]) {
+    const where = own ? "left here" : "found on opening";
+    it(`is no longer offered, ${where}, once the other tab has saved it`, async () => {
+      await oneSetIn();
+      if (own) await tap("Home");
+      else await reopen(10);
+      expect(text()).toContain("Not finished");
+      await pass(60); // nothing here writes over what the other tab does
+      await otherTab(null, true);
+      expect(text()).not.toContain("Not finished");
+      await pass(60);
+      expect(readUnfinished()).toBeNull();
+      expect(await saved()).toHaveLength(1);
+    });
+
+    it(`does not go on from an old card, ${where}`, async () => {
+      await oneSetIn();
+      if (own) await tap("Home");
+      else await reopen(10);
+      await otherTab(null, false);
+      await tap("Resume");
+      expect(text()).not.toContain("Not finished");
+      expect(button(/^Pause/)).toBeUndefined();
+      expect(await saved()).toHaveLength(1);
+    });
+  }
+
+  it("goes on from where the other tab got to", async () => {
+    await oneSetIn();
+    await tap("Home");
+    const u = readUnfinished()!;
+    const player = (u.stage as Extract<Unfinished["stage"], { screen: "player" }>).player;
+    const further = { ...u, stage: { screen: "player", player: { ...player, sets: { ...player.sets, 2: player.sets[0] } } } };
+    await otherTab(JSON.stringify(further), true);
+    expect(text()).toContain("2 sets done");
+    await tap("Resume");
+    await finish();
+    expect(document.querySelectorAll(".summary-set")).toHaveLength(2);
+  });
+
+  it("does not throw away the other tab's own workout", async () => {
+    await oneSetIn();
+    await reopen(10);
+    const theirs = other();
+    await otherTab(theirs, false);
+    await tap("Discard");
+    expect(text()).not.toContain("will not be saved");
+    expect(localStorage.getItem(KEY)).toBe(theirs);
+  });
+
+  it("is one workout in History, however often it is finished", async () => {
+    await oneSetIn();
+    const copy = localStorage.getItem(KEY)!;
+    await finish();
+    await tap("Continue");
+    await tap("Skip");
+    localStorage.setItem(KEY, copy);
+    await unmount();
+    await mount(<App />);
+    expect(text()).not.toContain("Not finished");
+    expect((await saved()).map((s) => s.id)).toEqual([sessionIdFor((JSON.parse(copy) as Unfinished).startedAt)]);
+  });
+});
+
+it("is kept, to try again, when nothing would save it (bug hunt D8 nit 5)", async () => {
+  await oneSetIn();
+  await finish();
+  await tap("Continue");
+  const write = window.__vfs!.write;
+  window.__vfs!.write = async () => Promise.reject(new Error("full"));
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  await tap("Skip");
+  expect(text()).toContain("We couldn't save this workout. Please try again.");
+  expect(text()).toContain("Calories burned");
+  await tap("Home");
+  expect(text()).toContain("Finished, not saved");
+  await tap("Resume");
+  window.__vfs!.write = write;
+  full.mockRestore();
+  await tap("Skip");
+  expect(await saved()).toHaveLength(1);
+  expect(readUnfinished()).toBeNull();
 });
 
 it("a withdrawn agreement to keep health data takes the workout in progress with it", async () => {

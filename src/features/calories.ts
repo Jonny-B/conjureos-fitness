@@ -9,9 +9,9 @@
  */
 
 import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
-import { DEFAULT_PROFILE } from "../types";
 import { isAiAvailable } from "../bridge/ai";
 import { completeUnderAgreement } from "./aiGate";
+import { DEFAULT_PROFILE } from "../types";
 
 /**
  * How a burn figure was arrived at. Surfaced in the UI so an estimate is
@@ -42,17 +42,13 @@ export function latestWeightKg(weights: WeightEntry[], profile: Profile | null):
 /**
  * Whether that weight is only the average a plan starts from. A plan made
  * without a weight, or a choice of units made before any plan, still stores a
- * profile, filled in with DEFAULT_PROFILE.
+ * profile, filled in with DEFAULT_PROFILE. One from before that was marked is
+ * told by its weight and height.
  */
 export function isAssumedWeight(weights: WeightEntry[], profile: Profile | null): boolean {
   if (weights.length > 0 || !profile) return false;
   const d = DEFAULT_PROFILE;
-  return (
-    profile.weightKg === d.weightKg &&
-    profile.heightCm === d.heightCm &&
-    profile.age === d.age &&
-    profile.sex === d.sex
-  );
+  return profile.placeholderStats ?? (profile.weightKg === d.weightKg && profile.heightCm === d.heightCm);
 }
 
 /** A coarse MET value for the workout kind (and pace, for a run). */

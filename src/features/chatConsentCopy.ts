@@ -13,6 +13,10 @@
 /** The first line of the sheet when ConjureOS Chat asked for it. */
 export const CHAT_ASKED = "ConjureOS Chat asked to use your Fitness data to answer you.";
 
+/** First, for someone who allowed Chat under an older version. */
+export const CHAT_AGAIN =
+  "You allowed this before. The privacy policy it follows has changed: it lists everything the app sends to the AI. So please read this again and choose.";
+
 export const CHAT_TITLE = "Use your Fitness data in ConjureOS Chat?";
 
 export const CHAT_INTRO =

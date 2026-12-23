@@ -15,6 +15,20 @@ export const CONSENT_BODY: string[] = [
   "Some features send part of it to an AI to work. This is every one of them.",
 ];
 
+/**
+ * The first line of the screen for someone who has used the app before: their
+ * agreement was to an older wording, or it could not be read.
+ */
+export const CONSENT_AGAIN: Record<"older" | "unread", string> = {
+  older:
+    "You agreed to this before. We now list everything the app sends to the AI, so please read it again.",
+  unread:
+    "We could not check whether you agreed before. If you did, close the app and open it again.",
+};
+
+/** After it, while they are. */
+export const STILL_HERE = "Your plan and workouts are still here.";
+
 /** One request to the AI: when it goes, what it carries, and the module that sends it. */
 export interface AiSend {
   when: string;
@@ -72,7 +86,7 @@ export const AI_SENDS_BY_ITSELF: AiSend[] = [
     from: "features/coach/questions.ts",
   },
   {
-    when: "After a workout that first measures a benchmark, and after every third workout",
+    when: "After a benchmark's first result, measured or typed in (tried again when you open the app if it did not get through), and after every third workout",
     carries:
       "the exercises in your plan, your benchmark results, your last 6 workouts set by set, and what the coach remembers about you. It adjusts your plan to how training is going.",
     from: "features/plan/analyze.ts",

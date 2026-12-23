@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { Plan } from "../types";
 import { applyCheckinChange } from "../features/coach/coach";
-import type { CoachOutcome } from "../features/coach/model";
+import type { CoachAnswer, CoachOutcome } from "../features/coach/model";
+import { alsoTold, notInPlan, toldSafety, type ToldSafety } from "../features/safety/toldSafety";
+import { NotInPlan } from "./NotInPlan";
 
 /**
  * The coach's answer to a check-in. When the answers call for a small change
@@ -10,10 +12,17 @@ import type { CoachOutcome } from "../features/coach/model";
  */
 export function CheckinReply({
   outcome,
+  answers,
+  plan,
+  onEditPlan,
   onPlanChange,
   onDone,
 }: {
   outcome: CoachOutcome;
+  /** What they wrote, and the plan it was written beside. */
+  answers: CoachAnswer[];
+  plan: Plan | null;
+  onEditPlan?: () => void;
   onPlanChange: (plan: Plan) => void;
   onDone: () => void;
 }) {
@@ -22,6 +31,10 @@ export function CheckinReply({
   /** What became of the change, once the person chose. */
   const [result, setResult] = useState<{ text: string; changed: boolean } | null>(null);
   const asking = change != null && result == null;
+  const told = notInPlan(
+    answers.reduce<ToldSafety | null>((all, a) => alsoTold(all, a.scale == null ? toldSafety(a.value, a.question) : null), null),
+    plan,
+  );
 
   const apply = async () => {
     if (!change || busy) return;
@@ -35,7 +48,7 @@ export function CheckinReply({
   return (
     <>
       <div className="coach-reply-card">
-        <div className="coach-reply-tag">Your coach</div>
+        {!outcome.fromApp && <div className="coach-reply-tag">Your coach</div>}
         <p>{outcome.reply}</p>
         {result && (
           <div className={`coach-plan-note${result.changed ? "" : " unchanged"}`} role="status">
@@ -43,9 +56,15 @@ export function CheckinReply({
           </div>
         )}
       </div>
+      {told && <NotInPlan left={told} plan={plan} onEditPlan={onEditPlan} />}
       {asking && (
         <div className="coach-proposal">
           <p className="coach-proposal-why muted small">{change.summary}</p>
+          <ul className="plan-summary plan-changes">
+            {change.lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
           <p className="coach-proposal-q">Want me to apply this change to your workouts?</p>
           <div className="coach-proposal-actions">
             <button

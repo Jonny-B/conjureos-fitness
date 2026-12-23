@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExerciseActual, Plan, Profile, Workout, WorkoutSession } from "../types";
 import { buildSteps, newCardioSession, newSessionFrom } from "../features/workouts";
 import {
@@ -20,8 +20,16 @@ import {
   type PlayerState,
   type SetEntry,
 } from "../features/player";
-import { STOPWATCH, clearUnfinished, saveUnfinished, whatIsDone, type Stage, type Unfinished } from "../features/unfinished";
-import { lowerIsBetter, timedTests } from "../features/plan/program";
+import {
+  STOPWATCH,
+  clearUnfinished,
+  saveUnfinished,
+  sessionIdFor,
+  whatIsDone,
+  type Stage,
+  type Unfinished,
+} from "../features/unfinished";
+import { fasterWins, timedTests } from "../features/plan/program";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
 import { recordSessionAndAdapt } from "../features/plan/planService";
 import { lastSetFor } from "../features/workoutHistory";
@@ -39,7 +47,9 @@ import { HoldButton } from "../components/HoldButton";
 import { ChevronLeft } from "../components/icons";
 import { fmtClock } from "../features/units";
 import { useKeepCopy } from "../hooks/useKeepCopy";
+import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
 import { useWakeLock } from "../hooks/useWakeLock";
+import { useDialog } from "../hooks/useDialog";
 
 // Shared workout helpers — used by both the Workouts library and the Plan tab's
 // program section, so they live with the runner that all workouts flow through.
@@ -83,6 +93,7 @@ export function WorkoutRunner({
   onPlanChange,
   onExit,
   onEditWorkouts,
+  onEditPlan,
   saved,
   shown = true,
 }: {
@@ -99,12 +110,15 @@ export function WorkoutRunner({
   onPlanChange: (plan: Plan | null) => void;
   onExit: () => void;
   onEditWorkouts?: () => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan?: () => void;
   /** The unfinished workout to pick up. */
   saved?: Unfinished;
   /** False while another tab covers it. */
   shown?: boolean;
 }) {
   const [view, setView] = useState<RunnerView>(() => saved?.stage ?? { screen: "overview" });
+  useNoDoubleTap(view.screen);
   const startedAtRef = useRef(saved?.startedAt ?? 0);
   const timedRef = useRef(saved?.timed ?? []);
   const aliveRef = useRef(true);
@@ -125,9 +139,13 @@ export function WorkoutRunner({
     clearUnfinished(startedAtRef.current);
     onExit();
   };
-  useKeepCopy(view.screen === "summary" || view.screen === "burn" ? view.screen : null, () => {
-    if (view.screen === "summary" || view.screen === "burn") keep(view);
-  });
+  useKeepCopy(
+    view.screen === "summary" || view.screen === "burn" ? view.screen : null,
+    () => {
+      if (view.screen === "summary" || view.screen === "burn") keep(view);
+    },
+    !shown,
+  );
 
   // Persist a finished session and run the adaptive loop via the plan service
   // (benchmark fold-in + group check-off, handed up at once; then the periodic
@@ -140,9 +158,10 @@ export function WorkoutRunner({
     [plan, onPlanChange, programWorkoutId],
   );
 
+  const tests = benchmarkIds ?? (benchmarkId ? [benchmarkId] : []);
   const begin = () => {
     startedAtRef.current = Date.now();
-    timedRef.current = timedTests(plan?.program, benchmarkIds ?? (benchmarkId ? [benchmarkId] : []));
+    timedRef.current = timedTests(plan?.program, tests);
     setView(isCardio(workout) ? { screen: "cardio" } : { screen: "player" });
   };
 
@@ -155,7 +174,7 @@ export function WorkoutRunner({
         onKeep={(track) => keep({ screen: "cardio", track })}
         onFinish={(cardio) => {
           const session = newCardioSession(workout, cardio, benchmarkId, benchmarkIds);
-          setView({ screen: "burn", session });
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
         onCancel={discard}
       />
@@ -168,6 +187,7 @@ export function WorkoutRunner({
         workout={workout}
         units={units}
         timed={timedRef.current}
+        faster={fasterWins(plan?.program)}
         saved={view.player}
         shown={shown}
         onKeep={(player) => keep({ screen: "player", player })}
@@ -186,13 +206,12 @@ export function WorkoutRunner({
         workout={workout}
         byExercise={byExercise}
         units={units}
-        faster={(plan?.program?.benchmarks ?? [])
-          .filter((b) => b.metric === "durationSec" && lowerIsBetter(b))
-          .map((b) => b.exerciseKey)}
+        faster={fasterWins(plan?.program)}
+        benchmarkIds={tests}
         onChange={(sets) => setView({ ...view, byExercise: sets })}
         onContinue={() => {
           const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec, endedAt);
-          setView({ screen: "burn", session });
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
         onDiscard={discard}
       />
@@ -204,7 +223,12 @@ export function WorkoutRunner({
   if (view.screen === "burn") {
     const commit = async (session: WorkoutSession) => {
       keep({ screen: "burn", session, saving: true });
-      await saveSession(session);
+      try {
+        await saveSession(session);
+      } catch (err) {
+        keep({ screen: "burn", session }); // still to be saved
+        throw err;
+      }
       // Left while it was saving: there may be another workout in progress.
       clearUnfinished(startedAtRef.current);
       if (aliveRef.current) setView({ screen: "reflect", session });
@@ -220,7 +244,7 @@ export function WorkoutRunner({
   }
 
   if (view.screen === "reflect") {
-    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} />;
+    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />;
   }
 
   return (
@@ -241,10 +265,14 @@ export function WorkoutRunner({
  *  not worth a beep on return. */
 const BEEP_LATE_MS = 3000;
 
+/** Rests end and countdowns start by themselves: this far in, nobody has. */
+const BARELY_BEGUN_MS = 5000;
+
 function StrengthPlayer({
   workout,
   units,
   timed,
+  faster,
   saved,
   shown,
   onKeep,
@@ -254,6 +282,8 @@ function StrengthPlayer({
   workout: Workout;
   units: Profile["units"];
   timed: string[];
+  /** The exercises whose shortest time is the record. */
+  faster: string[];
   saved?: PlayerState;
   shown: boolean;
   onKeep: (player: PlayerState) => void;
@@ -269,6 +299,10 @@ function StrengthPlayer({
   // deliberate hold-to-finish (so a stray tap can't end the workout).
   const [paused, setPaused] = useState(false);
   const [asking, setAsking] = useState(false);
+  // What would throw away the time on a running stopwatch, while it asks.
+  const [losing, setLosing] = useState<"skip" | "reset" | null>(null);
+  // A test for speed that Hold to finish cut short: done, or given up?
+  const [cutShort, setCutShort] = useState(false);
   // The Pause beside a countdown.
   const [held, setHeld] = useState(false);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -286,10 +320,17 @@ function StrengthPlayer({
     };
   }, []);
 
-  const finish = () => {
-    const by = setsDone(playerRef.current, steps);
+  const finish = (keepTime = true) => {
+    const now = Date.now();
+    let end = playerRef.current;
+    const at = steps[end.index];
+    // A timed effort that has run is kept. A rep set waits for its Done, and a
+    // countdown that has only just begun by itself is not an effort.
+    const began = at?.kind === "work" && (at.stopwatch || stepMs(end, now) >= BARELY_BEGUN_MS);
+    if (keepTime && began && !isRepStep(at)) end = doneStep(end, steps, {}, now);
+    const by = setsDone(end, steps);
     if (by.length === 0) onCancel();
-    else onFinish(by, Math.round(clockMs(playerRef.current, Date.now()) / 1000));
+    else onFinish(by, Math.round(clockMs(end, now) / 1000));
   };
   const put = (next: PlayerState) => {
     playerRef.current = next;
@@ -318,7 +359,8 @@ function StrengthPlayer({
     };
   }, [going, steps, beep]);
   useWakeLock(going);
-  useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current));
+  useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current), !going);
+  useNoDoubleTap(`${player.index} ${stopwatchRunning(player, steps)} ${held} ${paused} ${asking} ${losing} ${cutShort}`);
 
   const step = steps[player.index];
   const dur = countdownSec(step);
@@ -354,6 +396,7 @@ function StrengthPlayer({
   const ringPct = dur ? Math.min(100, (spent / dur) * 100) : 100;
   const watch = step.kind === "work" && step.stopwatch;
   const watching = stopwatchRunning(player, steps);
+  const isFaster = step.kind === "work" && faster.includes(normalizeExerciseKey(step.exerciseName));
 
   const frameTone = step.kind === "rest" ? "rest" : isRepStep(step) ? "reps" : "timed";
   const pauseButton = (
@@ -362,7 +405,7 @@ function StrengthPlayer({
     </button>
   );
   const skipButton = (
-    <button className="btn" onClick={skip}>
+    <button className="btn" onClick={() => (watching ? setLosing("skip") : skip())}>
       Skip
     </button>
   );
@@ -384,19 +427,16 @@ function StrengthPlayer({
         </span>
       </div>
 
-      {paused && !asking && (
-        <div className="pause-overlay" role="dialog" aria-label="Workout paused">
-          <div className="pause-card">
-            <h2>Paused</h2>
-            <button className="btn primary block" onClick={() => setPaused(false)}>
-              Resume
-            </button>
-            <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
-            <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
-              Discard workout
-            </button>
-          </div>
-        </div>
+      {paused && !asking && !cutShort && (
+        <PauseCard onResume={() => setPaused(false)}>
+          {isRepStep(step) && Object.keys(player.entry).length > 0 && (
+            <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
+          )}
+          <HoldButton label="Hold to finish" className="btn block" onComplete={() => (watching && isFaster ? setCutShort(true) : finish())} />
+          <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
+            Discard workout
+          </button>
+        </PauseCard>
       )}
       {asking && (
         <AskFirst
@@ -406,6 +446,31 @@ function StrengthPlayer({
           lose="Discard workout"
           onKeep={() => setAsking(false)}
           onLose={onCancel}
+        />
+      )}
+      {cutShort && step.kind === "work" && (
+        <AskFirst
+          title={`Save ${fmtClock(Math.floor(spent))} for ${step.exerciseName}?`}
+          body="Save it only if you did all of it. The rest of your workout is kept either way."
+          keep="Save it"
+          lose="Leave it out"
+          onKeep={() => finish()}
+          onLose={() => finish(false)}
+          onCancel={() => setCutShort(false)}
+        />
+      )}
+      {losing && (
+        <AskFirst
+          title={losing === "skip" ? "Skip this one?" : "Reset the stopwatch?"}
+          body={`${fmtClock(Math.floor(spent))} on the stopwatch will not be saved.`}
+          keep="Keep going"
+          lose={losing === "skip" ? "Skip it" : "Reset"}
+          onKeep={() => setLosing(null)}
+          onLose={() => {
+            setLosing(null);
+            if (losing === "skip") skip();
+            else put(resetStopwatch(playerRef.current));
+          }}
         />
       )}
 
@@ -474,7 +539,7 @@ function StrengthPlayer({
           </>
         ) : (
           <>
-            <button className="btn" onClick={() => put(resetStopwatch(player))}>
+            <button className="btn" onClick={() => setLosing("reset")}>
               Reset
             </button>
             {skipButton}
@@ -511,4 +576,20 @@ function useBeep() {
       /* audio is best-effort */
     }
   }, []);
+}
+
+/** Over the player while it is paused. Escape goes back to the workout. */
+function PauseCard({ onResume, children }: { onResume: () => void; children: ReactNode }) {
+  const { dialog } = useDialog("Workout paused", onResume);
+  return (
+    <div className="pause-overlay" {...dialog}>
+      <div className="pause-card">
+        <h2>Paused</h2>
+        <button className="btn primary block" onClick={onResume}>
+          Resume
+        </button>
+        {children}
+      </div>
+    </div>
+  );
 }

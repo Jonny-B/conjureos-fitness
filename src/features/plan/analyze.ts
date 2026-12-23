@@ -18,8 +18,10 @@ import { extractJson } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { lowerIsBetter } from "./program";
+import { ruledOutIn } from "./refit";
 import { validateProgram } from "./validate";
 import { clamp } from "../num";
+import { fmtLift } from "../units";
 
 /** How many new sessions between adaptation passes. */
 export const ANALYSIS_INTERVAL = 3;
@@ -80,7 +82,7 @@ Rules:
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
 const CALIBRATION_SYSTEM = `You are a strength coach CALIBRATING a provisional workout program to a user's JUST-MEASURED benchmark results. You are NOT a doctor.
-They completed their benchmark assessment, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
+Their benchmark results are in, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
   { "summary": string,
     "deload"?: boolean,
     "benchmarkKey"?: string,
@@ -131,7 +133,7 @@ export function parseAdjustment(raw: string): PlanAdjustment | null {
   }
   const delta = num(o.benchmarkTargetDelta);
   return {
-    summary: typeof o.summary === "string" ? o.summary.trim().slice(0, 200) : "Adjusted your plan",
+    summary: (typeof o.summary === "string" && o.summary.trim().slice(0, 200)) || "A small change to your workouts",
     changes,
     ...(o.deload === true ? { deload: true } : {}),
     ...(delta != null && delta !== 0 ? { benchmarkTargetDelta: delta } : {}),
@@ -214,6 +216,8 @@ function nameOf(program: WorkoutProgram, key: string): string | undefined {
   return undefined;
 }
 
+const aboutInjury = (reason: string) => reason.endsWith("conflicts with a declared injury");
+
 function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
   if (part.deload) return "There is no added weight in your program to ease off.";
   const c = part.changes[0];
@@ -233,6 +237,8 @@ function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
 export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
   const program = plan.program;
   if (!program) return { program: null, notDone: ["Your plan has no workout program."] };
+  if (ruledOutIn(plan)?.noWorkouts)
+    return { program: null, notDone: ["With your safety answers your plan has to change first. The Plan tab says how."] };
   const before = JSON.stringify(program);
   const parts: PlanAdjustment[] = [
     ...adj.changes.map((c) => ({ summary: "", changes: [c] })),
@@ -247,18 +253,21 @@ export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
   const next = applyAdjustment(program, adj);
   if (JSON.stringify(next) === before) return { program: null, notDone };
 
-  // Only what this change brings in counts: a program saved before a check was
-  // tightened can still be adjusted.
-  const injuries = plan.safety.injuries ?? [];
+  // Only what this change brings in counts, so a program saved before a check was
+  // tightened can still be adjusted. Not for an injury: that waits for the
+  // person's OK on the Plan tab, unless this very change takes it out.
+  const injuries = plan.safety?.injuries ?? [];
   const had = new Set(validateProgram(program, plan.mode, injuries));
-  const added = validateProgram(next, plan.mode, injuries).filter((r) => !had.has(r));
-  if (added.length > 0) {
+  const wrong = validateProgram(next, plan.mode, injuries).filter((r) => aboutInjury(r) || !had.has(r));
+  if (wrong.length > 0) {
     return {
       program: null,
       notDone: [
-        added.some((r) => r.includes("injury"))
-          ? "That would load an injury you told the app about."
-          : "That change did not pass the app's safety checks.",
+        !wrong.some(aboutInjury)
+          ? "That change did not pass the app's safety checks."
+          : [...had].some(aboutInjury)
+            ? "Your plan has something your injuries rule out. Open the Plan tab and OK the change there first."
+            : "That would load an injury you told the app about.",
       ],
     };
   }
@@ -275,7 +284,7 @@ export function describeBenchmark(b: WorkoutProgram["benchmarks"][number]): stri
 function fmtSet(s: { reps?: number; weightKg?: number; durationSec?: number; rpe?: number; startedAt: string; completedAt: string }): string {
   const parts: string[] = [];
   if (s.reps != null) parts.push(`${s.reps} reps`);
-  if (s.weightKg != null) parts.push(`${s.weightKg} kg`);
+  if (s.weightKg != null) parts.push(fmtLift(s.weightKg, "metric"));
   if (s.durationSec != null) parts.push(`${s.durationSec}s`);
   const elapsed = (Date.parse(s.completedAt) - Date.parse(s.startedAt)) / 1000;
   if (Number.isFinite(elapsed) && elapsed > 0) parts.push(`took ${Math.round(elapsed)}s`);
@@ -348,11 +357,14 @@ export function shouldAnalyze(plan: Plan, sessions: WorkoutSession[]): boolean {
 
 /** Ask the model for an adjustment. Null when it errors or the answer is unusable. */
 async function askForAdjustment(request: () => Promise<string>): Promise<PlanAdjustment | null> {
+  let raw: string;
   try {
-    return parseAdjustment(await request());
+    raw = await request();
   } catch {
     return null; // transport error, or no agreement
   }
+  // An answer nobody can read is an answer: nothing to change, and not asked again.
+  return parseAdjustment(raw) ?? { summary: "", changes: [] };
 }
 
 /** The periodic pass: what recent workouts call for, or null. The caller applies it. */
@@ -387,7 +399,7 @@ export async function calibrateToBenchmark(
       messages: [
         {
           role: "user",
-          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe newest session above is the benchmark assessment they just completed. Calibrate the prescribed working sets to these measured numbers.`,
+          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe benchmark results above are the first ones: they did the assessment, or typed in numbers they already knew. Calibrate the prescribed working sets to them.`,
         },
       ],
       maxTokens: ADJUST_MAX_TOKENS,

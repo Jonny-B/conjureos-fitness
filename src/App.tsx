@@ -9,6 +9,7 @@ import { onAgreementRequest } from "./bridge/agreement";
 import { HealthConsentGate } from "./components/HealthConsentGate";
 import { ChatConsentSheet } from "./components/ChatConsentSheet";
 import {
+  agreementBefore,
   healthAgreementOnFile,
   healthConsentGranted,
   loadHealthConsent,
@@ -21,6 +22,7 @@ import { CHAT_AGREEMENT_NOT_SAVED } from "./features/chatConsentCopy";
 import { todayISO } from "./features/diary";
 import {
   archivePlan,
+  calibrateIfDue,
   commitNewPlan,
   latestPlan,
   loadPlan,
@@ -33,6 +35,8 @@ import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { workoutSurfaceHidden } from "./features/safety/intakeGate";
+import { ruledOutIn } from "./features/plan/refit";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -59,9 +63,11 @@ import type { ComponentType } from "react";
 import { AskFirst } from "./components/AskFirst";
 import { UnfinishedCard } from "./components/UnfinishedCard";
 import {
+  UNFINISHED_KEY,
   clearUnfinished,
   isLive,
   readUnfinished,
+  sessionIdFor,
   wouldBeLost,
   type Unfinished,
   type WorkoutRun,
@@ -131,6 +137,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -206,17 +214,44 @@ export function App() {
     setDiscarding(null);
   };
 
+  /** The waiting workout as it stands now, null when it is over: another tab can
+   *  have finished it or thrown it away. One this tab has itself stays its own. */
+  const waitingLive = run != null && unfinished != null && isLive(unfinished);
+  const waiting = (): Unfinished | null => {
+    const left = readUnfinished();
+    if (left?.startedAt === unfinished?.startedAt) return left;
+    return run && (left || waitingLive) ? unfinished : null;
+  };
+  const takeStored = () => {
+    closeRun();
+    setUnfinished(readUnfinished());
+  };
+
+  // Another tab went on with it, or ended it.
+  useEffect(() => {
+    if (!unfinished || waitingLive) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== UNFINISHED_KEY && e.key !== null) return;
+      const left = readUnfinished();
+      if (!run || !left || left.startedAt === unfinished.startedAt) takeStored();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  });
+
   const resumeRun = () => {
     if (!unfinished) return;
+    const left = waiting();
+    if (!left) return takeStored();
     setTab(unfinished.run.fromPlan ? "plan" : "workouts");
-    if (!run) return startRun(unfinished.run, unfinished);
+    if (!run) return startRun(left.run, left);
     setRunnerOpen(true);
     setUnfinished(null);
     setDiscarding(null);
   };
 
   const discardRun = (next?: WorkoutRun) => {
-    clearUnfinished();
+    clearUnfinished(unfinished?.startedAt);
     closeRun();
     if (next) startRun(next);
   };
@@ -226,7 +261,8 @@ export function App() {
   const wouldLose = unfinished && wouldBeLost(unfinished, units);
 
   const askDiscard = (next?: WorkoutRun) => {
-    const left = readUnfinished() ?? unfinished; // a run has gone on since
+    const left = waiting();
+    if (!left && (!next || readUnfinished())) return takeStored();
     if (!left || !wouldBeLost(left, units)) return discardRun(next);
     setUnfinished(left);
     setDiscarding({ next });
@@ -323,7 +359,7 @@ export function App() {
       setPlan(existingPlan);
       // One whose save got through before the app closed is not unfinished.
       const left = readUnfinished();
-      const session = left?.stage.screen === "burn" ? left.stage.session.id : null;
+      const session = left && sessionIdFor(left.startedAt);
       const done = session && (await repo.listWorkoutSessions(50).catch(() => [])).some((s) => s.id === session);
       if (!alive) return;
       if (done) clearUnfinished();
@@ -334,6 +370,13 @@ export function App() {
       alive = false;
     };
   }, []);
+
+  // The app was closed before the workouts were sized to a first benchmark result.
+  useEffect(() => {
+    if (consent !== "yes" || !ready || !plan?.program?.calibrationDue) return;
+    void calibrateIfDue(plan).then((next) => setPlan((cur) => (cur?.id === plan.id ? next : cur)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, [consent, ready]);
 
   // Whether today's coach check-in exists (drives the evening banner).
   useEffect(() => {
@@ -447,14 +490,25 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from the active plan. */
+  /** Open the wizard in edit mode, prefilled from the plan. */
   const editPlan = useCallback(() => {
     if (!plan) return;
     leaveRunner();
     setSettingsOpen(false);
+    setAtAnswers(false);
     setPlanEditor(plan);
     setPlanWizardOpen(true);
-  }, [plan, leaveRunner]);
+  }, [leaveRunner, plan]);
+
+  /** From something they told the coach: to the safety answers of the plan, or of
+   *  a new one. What was asked or answered there is not sent again on the way back. */
+  const openPlanAnswers = useCallback(() => {
+    setCheckinOpen(false);
+    setCoachInitialPrompt(null);
+    if (plan) editPlan();
+    else startNewPlan();
+    setAtAnswers(true);
+  }, [plan, editPlan, startNewPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -493,8 +547,10 @@ export function App() {
   if (consent === "no") {
     return (
       <HealthConsentGate
+        before={agreementBefore()}
         withdrawal={withdrawal}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={() => void onDataCleared()}
         onAgree={() => {
           setWithdrawal("saved");
           const chatAsked = chatAfterKeep.current;
@@ -523,6 +579,7 @@ export function App() {
         onPlanChange={setPlan}
         onExit={closeRun}
         onEditWorkouts={() => openSettings("program")}
+        onEditPlan={openPlanAnswers}
       />
     </main>
   );
@@ -530,14 +587,14 @@ export function App() {
   if (ready && planWizardOpen) {
     return (
       <div className="app">
-        {/* The same one as below, so a message stays when this closes. */}
-        <SaveFailedNotice key="notice" />
         {runner}
+        <SaveFailedNotice />
         <main className="screen">
           <WizardScreen
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -550,7 +607,7 @@ export function App() {
     );
   }
 
-  const loggingOnly = plan?.mode === "logging_only";
+  const loggingOnly = plan != null && workoutSurfaceHidden(plan);
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
@@ -626,7 +683,7 @@ export function App() {
   return (
     <div className="app">
       <AppHeader title={header.title} onBack={header.onBack} onSettings={() => openSettings("main")} />
-      <SaveFailedNotice key="notice" />
+      <SaveFailedNotice />
 
       {runner}
       <main className="screen" hidden={runnerOpen}>
@@ -634,6 +691,7 @@ export function App() {
           <UnfinishedCard
             unfinished={unfinished}
             live={run != null && isLive(unfinished)}
+            onHold={loggingOnly || !!ruledOutIn(plan)?.waiting.has(unfinished.run.programWorkoutId ?? "")}
             units={units}
             onResume={resumeRun}
             onDiscard={() => askDiscard()}
@@ -695,7 +753,7 @@ export function App() {
             onMutated={() => setNonce((n) => n + 1)}
           />
         ) : tab === "coach" && COACH_AND_WORKOUTS_ENABLED ? (
-          <CoachScreen onPlanChange={setPlan} initialPrompt={coachInitialPrompt} />
+          <CoachScreen plan={plan} onPlanChange={setPlan} onEditPlan={openPlanAnswers} initialPrompt={coachInitialPrompt} />
         ) : NUTRITION_ENABLED ? (
           diaryScreen
         ) : (
@@ -758,6 +816,7 @@ export function App() {
             setNonce((n) => n + 1);
           }}
           onPlanChange={setPlan}
+          onEditPlan={openPlanAnswers}
         />
       )}
 
@@ -770,6 +829,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveGoals}
           onPlanChange={setPlan}
+          onEditPlan={editPlan}
           onDataCleared={() => {
             // Clearing the workout history takes the one in progress with it.
             if (!readUnfinished()) closeRun();

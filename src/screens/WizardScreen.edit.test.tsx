@@ -7,8 +7,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Plan, SafetyIntake } from "../types";
+import { DEFAULT_PROFILE, type Plan, type Profile, type SafetyIntake } from "../types";
 import type { PlanEdit } from "../features/plan/planService";
+import { dismissFailure, standingFailure } from "../data/saveFailure";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,11 +52,13 @@ afterEach(async () => {
   onModify.mockReset();
 });
 
-async function open(editPlan: Plan | null) {
+const ME: Profile = { ...DEFAULT_PROFILE, age: 34, sex: "male" };
+
+async function open(editPlan: Plan | null, profile: Profile | null = ME) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<WizardScreen editPlan={editPlan} onComplete={onComplete} onModify={onModify} />));
+  await act(async () => root.render(<WizardScreen editPlan={editPlan} profile={profile} onComplete={onComplete} onModify={onModify} />));
   if (!editPlan) await tap("I understand");
   await tap("Continue");
 }
@@ -80,12 +83,10 @@ describe("editing a plan keeps the safety answers", () => {
     expect(box("A heart condition").checked).toBe(true);
   });
 
-  it("opens with the age band of a plan when there is no profile", async () => {
-    await open({ ...TRAINING, safety: { ...SAFETY, ageBand: "60_plus" } });
-    await tap("Continue");
-    await tap("Review changes");
-    await tap("Save changes");
-    expect(onModify.mock.calls[0]![1].safety!.ageBand).toBe("60_plus");
+  it("keeps the notice of a plan for someone under 18, and asks their age", async () => {
+    await open({ ...GATED, safety: { ...SAFETY, ageBand: "under_18" } }, null);
+    expect(host.textContent).toContain("this plan has no workouts");
+    expect(button("Continue").disabled).toBe(true);
   });
 
   it("opens an old plan that holds no safety answers", async () => {
@@ -102,6 +103,24 @@ describe("editing a plan keeps the safety answers", () => {
     expect(host.textContent).not.toContain("exactly where they are");
     await tap("Save changes");
     expect(onModify.mock.calls[0]![1]).toMatchObject({ safety: { injuries: ["shoulder"] }, daysPerWeek: 4 });
+  });
+
+  it("is saved once however often the button is pressed, and a failure is said", async () => {
+    dismissFailure();
+    let fail!: (e: Error) => void;
+    onModify.mockReturnValue(new Promise((_, no) => (fail = no)) as never);
+    await open(TRAINING);
+    await tap("Continue");
+    await tap("Review changes");
+    await act(async () => {
+      button("Save changes").click();
+      button("Save changes").click();
+    });
+    expect(onModify).toHaveBeenCalledTimes(1);
+    await act(async () => fail(new Error("disk full")));
+    expect(standingFailure()).toBe("We couldn't save your plan. Please try again.");
+    await tap("Save changes");
+    expect(onModify).toHaveBeenCalledTimes(2);
   });
 
   it("still says nothing moves when nothing does", async () => {
@@ -137,6 +156,8 @@ describe("a plan made without workouts", () => {
     expect(plan.mode).toBe("get_fit");
     expect(plan.program!.workouts.length).toBeGreaterThan(0);
     expect(plan.daysPerWeek).toBe(4);
+    // They have just seen the safety answers: the Plan tab does not ask about them.
+    expect(plan.safetyAsked).toBe(true);
     // The old plan's "days I move" goal belongs to a plan without workouts.
     expect(plan.weeklyExerciseDays).toBeUndefined();
   });
@@ -154,5 +175,41 @@ describe("a plan made without workouts", () => {
     expect(plan.goals.length).toBeGreaterThan(0);
     expect(plan.goals.some((g) => g.kind === "nutrition")).toBe(false);
     expect(plan.daysPerWeek).toBeUndefined();
+  });
+});
+
+describe("safety words written in their own words (bug hunt D8 review 2 M3)", () => {
+  const write = (el: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  it("the goal says pregnant: the safety answers ask, and tick nothing", async () => {
+    await open(null);
+    await tap("Back");
+    await write(host.querySelector("textarea")!, "Stay strong, I'm 14 weeks pregnant");
+    await tap("Continue");
+    expect(host.textContent).toContain("If you are pregnant or had a baby recently, tick it here");
+    expect(box("Pregnant").checked).toBe(false);
+    await act(async () => box("Pregnant").click());
+    expect(host.textContent).not.toContain("tick it here");
+  });
+
+  it("a tweak says a knee: the way back to the answers stays there after the rebuild", async () => {
+    await open(null);
+    await tap("Continue");
+    await tap("Build my plan");
+    await waitForPlan();
+    expect(host.textContent).not.toContain("does not know this yet");
+    await tap("Tweak it");
+    await write(host.querySelector<HTMLInputElement>("input[placeholder^='e.g. more running']")!, "easier, my knee hurts");
+    await tap("Regenerate");
+    await waitForPlan();
+    expect(host.textContent).toContain("If you have to work around your knee, say so under About you.");
+    await tap("Change my answers");
+    expect(button("Knee").className).not.toContain("active");
+    await tap("Knee");
+    expect(host.textContent).not.toContain("tick it here");
   });
 });

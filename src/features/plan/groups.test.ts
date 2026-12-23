@@ -270,19 +270,16 @@ describe("manual benchmark entry", () => {
     expect(program.benchmarks.find((b) => b.id === "b2")!.baseline).toBe(540);
     expect(program.workouts.find((w) => w.id === "pw-eval")!.completedAt).toBeTruthy();
     expect(isGroupComplete(program, 1)).toBe(true);
+    expect(program.benchmarks[0]!.history).toEqual([{ value: 12, at: program.benchmarks[0]!.measuredAt }]);
   });
 
-  it("dates typed-in results by the person's own day, not the day in Greenwich", async () => {
-    vi.stubEnv("TZ", "America/New_York");
-    vi.useFakeTimers({ now: new Date("2026-12-24T02:30:00Z") }); // 21:30 on the 23rd
-    try {
-      await recordManualBenchmarkEntry(makePlan(makeProgram()), "pw-eval", [{ benchmarkId: "b1", value: 12 }]);
-      const sessions = await (await getRepository()).listWorkoutSessions();
-      expect(sessions[0]!.date).toBe("2026-12-23");
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllEnvs();
-    }
+  it("typed-in results are no workout: nothing is saved as one", async () => {
+    const plan = makePlan(makeProgram());
+    await recordManualBenchmarkEntry(plan, "pw-eval", [
+      { benchmarkId: "b1", value: 12 },
+      { benchmarkId: "b2", value: 540 },
+    ]);
+    expect(await (await getRepository()).listWorkoutSessions()).toEqual([]);
   });
 
   it("ignores empty/invalid entries and no-ops when nothing is measurable", async () => {

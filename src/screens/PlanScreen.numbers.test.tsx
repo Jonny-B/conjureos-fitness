@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRepository } from "../data/repository";
 import { recordHealthConsent } from "../features/healthConsent";
-import { button, field, freshDevice, mount, tap, typeIn, unmount, until } from "../testing/screen";
-import { DEFAULT_GOALS, type Benchmark, type Plan, type Workout } from "../types";
+import { button, field, freshDevice, mount, tap, text, typeIn, unmount, until } from "../testing/screen";
+import { DEFAULT_GOALS, DEFAULT_PROFILE, type Benchmark, type Plan, type Profile, type Workout } from "../types";
 import { PlanScreen } from "./PlanScreen";
 
 beforeEach(async () => {
@@ -35,10 +35,10 @@ const plan = (benchmarks: Benchmark[]) =>
     },
   }) as unknown as Plan;
 
-const show = (p: Plan | null, onPlanChange = vi.fn()) =>
+const show = (p: Plan | null, onPlanChange = vi.fn(), profile: Profile | null = null) =>
   mount(
     <PlanScreen
-      profile={null}
+      profile={profile}
       plan={p}
       goals={DEFAULT_GOALS}
       units="metric"
@@ -51,13 +51,36 @@ const show = (p: Plan | null, onPlanChange = vi.fn()) =>
     />,
   );
 
+it("aims for at least the time of a jog without stopping, and at most a mile's (bug hunt D8 L11)", async () => {
+  const time = { metric: "durationSec", unit: "sec", lowerIsBetter: true } as const;
+  await show(plan([
+    bench({ ...time, name: "Continuous easy jog (max time without stopping)", target: 1200 }),
+    bench({ ...time, id: "b2", exerciseKey: "mile", name: "1-mile run", target: 480 }),
+  ]));
+  expect([...document.querySelectorAll(".benchmark-hero-rows .muted")].map((x) => x.textContent)).toEqual(["goal 20:00", "goal ≤ 8:00"]);
+});
+
+it("works out a BMI only from a height the person gave (bug hunt D8 S5)", async () => {
+  await (await getRepository()).upsertWeight({ date: "2026-12-20", weightKg: 80 });
+  for (const [over, bmi] of [
+    [{ age: 45, placeholderStats: true }, false],
+    [{ age: 45, weightKg: 80, placeholderStats: false }, false],
+    [{ age: 45, weightKg: 80, heightCm: 182 }, true],
+  ] as const) {
+    await show(null, vi.fn(), { ...DEFAULT_PROFILE, ...over });
+    await until(() => expect(text()).toContain("80kg"));
+    expect(text().includes("BMI")).toBe(bmi);
+    await unmount();
+  }
+});
+
 describe("Plan tab number fields", () => {
   it("logs a weigh-in typed with a comma, then empties the field", async () => {
     await show(null);
     await typeIn(field("Today's weight"), "82,4", true);
     await tap("Log");
     expect((await (await getRepository()).listWeights())[0]!.weightKg).toBe(82.4);
-    expect(field("Today's weight").value).toBe("");
+    await until(() => expect(field("Today's weight").value).toBe(""));
   });
 
   it("saves benchmark results typed with a comma", async () => {

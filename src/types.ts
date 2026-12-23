@@ -229,6 +229,9 @@ export type GoalDirection = "lose" | "maintain" | "gain";
 /** How much training background the user has — tunes workout difficulty. */
 export type ExperienceLevel = "beginner" | "intermediate" | "advanced";
 
+/** The stats DEFAULT_PROFILE fills in until the person gives theirs. */
+export type BodyStat = "age" | "sex" | "heightCm" | "weightKg";
+
 /**
  * The user's body + activity inputs. Used to derive recommended goals via
  * Mifflin-St Jeor; the user can always override the resulting numbers.
@@ -253,6 +256,9 @@ export interface Profile {
   goalWeightKg?: number;
   /** Display unit preference. Storage is always metric. */
   units: "metric" | "imperial";
+  /** Which body stats the person gave. A profile is stored filled in with
+   *  DEFAULT_PROFILE, so 30 or female can be nobody's (features/profile.ts). */
+  given?: BodyStat[];
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;
@@ -502,7 +508,7 @@ export interface BenchmarkPoint {
   value: number;
   /** ISO timestamp. */
   at: string;
-  /** The WorkoutSession this measurement came from. */
+  /** The WorkoutSession this measurement came from. Absent when it was typed in. */
   sessionId?: string;
 }
 
@@ -570,6 +576,8 @@ export interface WorkoutProgram {
   analysisCursor?: number;
   /** ISO timestamp of the last adaptation pass. Absent on older plans and until the first pass. */
   analyzedAt?: string;
+  /** A first benchmark result is saved and the workouts are not sized to it yet. */
+  calibrationDue?: boolean;
   /**
    * The group the user is currently working through (see ProgramWorkout.group).
    * Groups replace "weeks" — no dates, no falling behind: finish the group,
@@ -619,6 +627,12 @@ export interface Plan {
    *  the diary falls back to stored Goals when this is missing. */
   targets?: PlanTargets;
   safety: SafetyIntake;
+  /** The person has looked at `safety` for this plan. Absent on older plans, whose
+   *  answers a change could drop (plan/droppedAnswers.ts). */
+  safetyAsked?: boolean;
+  /** Safety answers a past plan had that this one has not been asked about yet:
+   *  each answer is kept at once, and the asking goes on from here. */
+  safetyOpen?: Pick<SafetyIntake, "injuries" | "pregnant" | "cardiacFlag">;
   liability: LiabilityAck;
   /** ISO timestamp the plan was created. */
   createdAt: string;
