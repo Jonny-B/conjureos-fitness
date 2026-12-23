@@ -103,7 +103,6 @@ export function fmtDistance(km: number, u: Units): string {
 export function fmtPace(secPerKm: number | null | undefined, u: Units): string {
   if (secPerKm == null || !Number.isFinite(secPerKm)) return "—:—";
   const per = u === "imperial" ? secPerKm / MI_PER_KM : secPerKm;
-  const m = Math.floor(per / 60);
-  const s = Math.round(per % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const total = Math.round(per);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
