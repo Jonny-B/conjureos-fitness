@@ -57,7 +57,7 @@ function Tab({ from }: { from: Plan }) {
     <PlanScreen
       profile={null} plan={plan} goals={DEFAULT_GOALS} units="metric"
       onPlanChange={setPlan} onRun={(r) => started.push(r.workout.name)}
-      onAskCoach={() => {}} onEditPlan={() => {}} onRebuildPlan={() => {}} onEditWorkouts={() => {}} onStartPlan={() => {}}
+      onAskCoach={() => {}} onEditPlan={() => {}} onEditWorkouts={() => {}} onStartPlan={() => {}}
     />
   );
 }
@@ -133,6 +133,41 @@ describe("a plan that holds what an injury rules out", () => {
     await (await getRepository()).savePlan(structuredClone(PLAN));
     await mount(<SettingsSheet goals={DEFAULT_GOALS} profile={null} plan={PLAN} initialView="program" onClose={() => {}} onSave={() => {}} onPlanChange={() => {}} />);
     expect(text()).toContain("Upper: Bodyweight Squats instead of Pushups.");
+  });
+});
+
+describe("a plan with workouts whose answers mean none (review 2 M1)", () => {
+  const gated: Plan = { ...PLAN, safety: { ...PLAN.safety, injuries: ["shoulder"], pregnant: true } };
+
+  it("holds every workout, and offers Edit plan instead of an OK", async () => {
+    await open(gated);
+    expect(text()).toContain("a plan without workouts");
+    expect(button("OK, change my plan")).toBeUndefined();
+    expect(button("Edit my plan")).toBeDefined();
+    for (const name of [/^Upper/, /^Legs/]) await tap(name);
+    expect(started).toEqual([]);
+  });
+
+  it("has no next group to start", async () => {
+    const done = structuredClone(gated);
+    for (const w of done.program!.workouts) w.completedAt = AT;
+    await open(done);
+    expect(button("Start your next")).toBeUndefined();
+    expect(text()).not.toContain("your OK");
+  });
+
+  it("is not started from Home, which says why", async () => {
+    await mount(<HomeScreen plan={gated} units="metric" nonce={0} onOpenPlan={() => {}} onOpenWorkouts={() => {}} onAskCoach={() => {}} />);
+    expect(button("Upper")).toBeUndefined();
+    expect(text()).not.toContain("Next workout");
+    expect(text()).toContain("a plan without workouts");
+  });
+
+  it("goes to Edit plan from the workout editor too", async () => {
+    const onEditPlan = vi.fn();
+    await mount(<SettingsSheet goals={DEFAULT_GOALS} profile={null} plan={gated} initialView="program" onClose={() => {}} onSave={() => {}} onPlanChange={() => {}} onEditPlan={onEditPlan} />);
+    await tap("Edit my plan");
+    expect(onEditPlan).toHaveBeenCalled();
   });
 });
 

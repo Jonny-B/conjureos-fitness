@@ -13,6 +13,7 @@ import type { Plan, Profile, WorkoutSession } from "../types";
 import { currentGroup, workoutsInGroup } from "../features/plan/groups";
 import { planModeLabel, visiblePlanGoals } from "../features/plan/display";
 import { ruledOutIn } from "../features/plan/refit";
+import { workoutSurfaceHidden } from "../features/safety/intakeGate";
 import { fmtDistance, fmtDuration } from "../features/units";
 import { trainingSessions } from "../features/workoutHistory";
 import { CoachLauncher } from "./PlanScreen";
@@ -58,8 +59,9 @@ export function HomeScreen({
   const next = program
     ? workoutsInGroup(program, currentGroup(program)).find((w) => !w.completedAt)
     : undefined;
-  const waits = next != null && ruledOutIn(plan)?.waiting.has(next.id) === true;
-  const loggingOnly = plan?.mode === "logging_only";
+  const ruledOut = ruledOutIn(plan);
+  const waits = next != null && ruledOut?.waiting.has(next.id) === true;
+  const loggingOnly = plan != null && workoutSurfaceHidden(plan);
   const topGoals = plan ? visiblePlanGoals(plan).slice(0, 3) : [];
 
   return (
@@ -106,6 +108,11 @@ export function HomeScreen({
         {plan ? (
           <>
             <div>{planModeLabel(plan)}</div>
+            {ruledOut?.noWorkouts && (
+              <div className="muted small">
+                It needs to change: with your safety answers the app gives you a plan without workouts. Open it to do that.
+              </div>
+            )}
             {topGoals.length > 0 && (
               <ul className="coach-card-goals">
                 {topGoals.map((g, i) => (

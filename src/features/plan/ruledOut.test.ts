@@ -143,6 +143,31 @@ describe("until the person says OK", () => {
   });
 });
 
+describe("answers that mean no workouts, on a plan that has them (review 2 M1)", () => {
+  it.each([{ pregnant: true }, { cardiacFlag: true }])("%o: everything waits, and nothing is made or grown", async (said) => {
+    const plan = structuredClone(OLD);
+    plan.safety = { ...plan.safety, injuries: [], ...said };
+    plan.program!.calibrationDue = true;
+    await (await getRepository()).savePlan(structuredClone(plan));
+    const r = ruledOutIn(plan)!;
+    expect(r.noWorkouts).toBe(true);
+    expect([...r.waiting]).toEqual(["Test", "Upper", "Legs"]);
+    await startNextGroup(plan);
+    await calibrateIfDue(plan);
+    for (const id of ["1", "2", "3"]) await recordSessionAndAdapt(plan, session(id));
+    expect(complete).not.toHaveBeenCalled();
+    expect(await stored()).toEqual(plan);
+    const more = adjustPlan(plan, { summary: "", changes: [{ op: "setReps", exerciseKey: "squats", reps: 20 }] });
+    expect(more.program).toBeNull();
+    expect(more.notDone.join(" ")).toMatch(/Plan tab/);
+  });
+
+  it("a plan built again since, without workouts, has nothing to wait for", () => {
+    const safety = { ...OLD.safety, pregnant: true };
+    expect(ruledOutIn({ ...OLD, mode: "logging_only", safety, program: undefined })).toBeNull();
+  });
+});
+
 describe("OK", () => {
   it("saves exactly the list, keeps the progress, and is asked once", async () => {
     const next = (await fitPlanToSafety(OLD, LIST))!;

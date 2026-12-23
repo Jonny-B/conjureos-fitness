@@ -48,6 +48,7 @@ import { latestWeightKg, sessionMinutes } from "../features/calories";
 import { loadPlan } from "../features/plan/planService";
 import { ruledOutIn } from "../features/plan/refit";
 import { currentGroup, isEvaluationGroup, workoutsInGroup } from "../features/plan/groups";
+import { workoutSurfaceHidden } from "../features/safety/intakeGate";
 import { fmtDistance, fmtSeconds } from "../features/units";
 import { asDate, asNonNegInt, asObject, asPositiveAmount, asString } from "./params";
 
@@ -364,7 +365,14 @@ async function nextWorkoutAnswer(raw?: unknown): Promise<Omit<NextWorkoutResult,
       message: "No training plan yet. Open Conjure Fitness to build one, or pick a workout from its library.",
     };
   }
-  const program = plan.mode === "logging_only" ? undefined : plan.program;
+  if (workoutSurfaceHidden(plan)) {
+    return {
+      hasPlan: true,
+      hasProgram: false,
+      message: "The current plan is for logging only, because of the safety answers in it. Conjure Fitness gives it no workouts.",
+    };
+  }
+  const program = plan.program;
   if (!program || program.workouts.length === 0) {
     return {
       hasPlan: true,

@@ -18,6 +18,7 @@ import { extractJson } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { lowerIsBetter } from "./program";
+import { ruledOutIn } from "./refit";
 import { validateProgram } from "./validate";
 import { clamp } from "../num";
 import { fmtLift } from "../units";
@@ -236,6 +237,8 @@ function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
 export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
   const program = plan.program;
   if (!program) return { program: null, notDone: ["Your plan has no workout program."] };
+  if (ruledOutIn(plan)?.noWorkouts)
+    return { program: null, notDone: ["With your safety answers your plan has to change first. The Plan tab says how."] };
   const before = JSON.stringify(program);
   const parts: PlanAdjustment[] = [
     ...adj.changes.map((c) => ({ summary: "", changes: [c] })),

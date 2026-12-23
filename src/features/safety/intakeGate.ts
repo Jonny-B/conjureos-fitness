@@ -8,7 +8,7 @@
  * for "may this user see workouts?".
  */
 
-import type { PlanMode, SafetyIntake } from "../../types";
+import type { Plan, PlanMode, SafetyIntake } from "../../types";
 
 /**
  * True when the intake forces logging-only. Under-18, pregnancy, and cardiac
@@ -29,11 +29,10 @@ export function resolveSafeMode(requested: PlanMode, intake: SafetyIntake): Plan
 }
 
 /**
- * Whether the workout tab/surface should be hidden for this plan's safety
- * profile. Mirrors `requiresLoggingOnly` but reads intention-first at call
- * sites (home screen, settings). Hidden, per the design — never a disabled,
- * teasing control.
+ * Whether the workouts should be hidden for this plan: it is for logging only, or
+ * its safety answers say so and it was not built again since. Hidden, per the
+ * design — never a disabled, teasing control.
  */
-export function workoutSurfaceHidden(intake: SafetyIntake): boolean {
-  return requiresLoggingOnly(intake);
+export function workoutSurfaceHidden(plan: Plan): boolean {
+  return plan.mode === "logging_only" || (plan.safety != null && requiresLoggingOnly(plan.safety));
 }

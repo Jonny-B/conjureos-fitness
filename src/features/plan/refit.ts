@@ -11,6 +11,7 @@ import type { Benchmark, Exercise, Plan, PlanGoal, ProgramWorkout, SafetyIntake,
 import { newId } from "../../data/id";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 import { isExerciseExcluded, isRunExcluded } from "../safety/injuryExclusions";
+import { workoutSurfaceHidden } from "../safety/intakeGate";
 import { currentGroup } from "./groups";
 
 /** One gentle movement, with what a set of it is and what a first target is. */
@@ -109,10 +110,15 @@ export interface RuledOut {
   changes: string[];
   /** The program workouts (by id) that wait until then. */
   waiting: ReadonlySet<string>;
+  /** Their answers mean a plan without workouts (safety/intakeGate.ts) and this one
+   *  has them: all of them wait, for the plan to be built again in Edit plan. */
+  noWorkouts?: boolean;
 }
 
 /** Null when everything in the plan fits. Changes nothing itself. */
 export function ruledOutIn(plan: Plan | null | undefined): RuledOut | null {
+  if (plan?.program?.workouts.length && plan.mode !== "logging_only" && workoutSurfaceHidden(plan))
+    return { changes: [], waiting: new Set(plan.program.workouts.map((pw) => pw.id)), noWorkouts: true };
   if (!plan?.safety?.injuries?.length) return null;
   const fitted = refitPlan(plan, plan.safety);
   if (fitted.changes.length === 0) return null;

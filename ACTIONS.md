@@ -122,8 +122,9 @@ groupDone?, groupSize?, evaluation? }`.
   where `prescription` reads like `"3 × 10 reps"`, `"3 × 10 reps @ 12 kg"` or
   `"4 × 45s"`.
 - `workout` is absent when there is no plan, the plan has no program, the
-  current group is finished, or the workout waits for the person's OK on the Plan
-  tab; `message` says which. `evaluation` is true when
+  current group is finished, the workout waits for the person's OK on the Plan
+  tab, or their safety answers (pregnancy, a heart condition, under 18) mean no
+  workouts at all; `message` says which. `evaluation` is true when
   the group re-tests the plan's benchmarks.
 
 ## logWorkout

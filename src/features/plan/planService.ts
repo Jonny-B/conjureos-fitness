@@ -187,11 +187,17 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
-/** Save the safety answers of the plan as stored now. */
-export async function saveSafety(seen: Plan, safety: SafetyIntake): Promise<Plan | null> {
+/** Put one answer on the safety answers of the plan as stored now. `open` is what
+ *  is still to be asked. */
+export async function saveSafetyAnswer(
+  seen: Plan,
+  answer: (safety: SafetyIntake) => SafetyIntake,
+  open?: Plan["safetyOpen"],
+): Promise<Plan | null> {
   const plan = await storedPlan(seen);
   if (plan?.id !== seen.id) return plan;
-  const next: Plan = { ...plan, safety, safetyAsked: true };
+  const { safetyOpen: _asked, ...rest } = plan;
+  const next: Plan = { ...rest, safety: answer(plan.safety), ...(open ? { safetyOpen: open } : { safetyAsked: true }) };
   await persist("your answer", (await getRepository()).savePlan(next));
   return next;
 }

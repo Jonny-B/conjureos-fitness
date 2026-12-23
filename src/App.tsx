@@ -33,6 +33,7 @@ import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { workoutSurfaceHidden } from "./features/safety/intakeGate";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -482,13 +483,14 @@ export function App() {
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from `from`. */
-  const editPlan = useCallback((from: Plan) => {
+  /** Open the wizard in edit mode, prefilled from the plan. */
+  const editPlan = useCallback(() => {
+    if (!plan) return;
     leaveRunner();
     setSettingsOpen(false);
-    setPlanEditor(from);
+    setPlanEditor(plan);
     setPlanWizardOpen(true);
-  }, [leaveRunner]);
+  }, [leaveRunner, plan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -585,7 +587,7 @@ export function App() {
     );
   }
 
-  const loggingOnly = plan?.mode === "logging_only";
+  const loggingOnly = plan != null && workoutSurfaceHidden(plan);
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
@@ -716,8 +718,7 @@ export function App() {
             onPlanChange={setPlan}
             onRun={openWorkout}
             onAskCoach={openCoach}
-            onEditPlan={() => plan && editPlan(plan)}
-            onRebuildPlan={editPlan}
+            onEditPlan={editPlan}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />
@@ -806,6 +807,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveGoals}
           onPlanChange={setPlan}
+          onEditPlan={editPlan}
           onDataCleared={() => {
             // Clearing the workout history takes the one in progress with it.
             if (!readUnfinished()) closeRun();
