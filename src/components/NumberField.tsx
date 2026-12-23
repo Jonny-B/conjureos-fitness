@@ -6,12 +6,25 @@ interface Props {
   onChange: (n: number | undefined) => void;
   min?: number;
   max?: number;
-  /** Decimal places kept on blur (default 0 = whole numbers). Weight fields
-   *  pass 1 so a typed 182.4 isn't silently rounded to 182 when leaving. */
+  /** Decimal places kept on blur (default 0 = whole numbers). Above 0 the phone
+   *  shows the keyboard with a decimal key. */
   decimals?: number;
   className?: string;
   placeholder?: string;
   "aria-label"?: string;
+}
+
+/**
+ * The number in what was typed. A phone's decimal key types the comma or the
+ * point its language uses, so both mean the same thing.
+ */
+export function parseTyped(raw: string, decimals = 0): number | undefined {
+  const s = raw.trim();
+  if (!/\d/.test(s)) return undefined;
+  // Where only whole numbers are allowed, "1,200" is twelve hundred.
+  if (decimals === 0 && /^\d{1,3}[.,]\d{3}$/.test(s)) return Number(s.replace(/[.,]/, ""));
+  const n = Number(s.replace(",", "."));
+  return Number.isFinite(n) ? n : undefined;
 }
 
 /**
@@ -38,36 +51,19 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
   // caret. While focused, the raw typed string is authoritative; blur clamps/rounds.
   useEffect(() => {
     if (focused) return;
-    const typed = raw.trim() === "" ? undefined : Number(raw);
-    if (value !== typed) setRaw(value != null ? String(value) : "");
+    if (value !== parseTyped(raw, decimals)) setRaw(value != null ? String(value) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, focused]);
 
-  const emit = (s: string) => {
-    if (s.trim() === "") {
-      onChange(undefined);
-      return;
-    }
-    const n = Number(s);
-    if (Number.isFinite(n)) onChange(n);
-  };
-
   const commit = () => {
-    if (raw.trim() === "") {
-      onChange(undefined);
-      return;
+    let n = parseTyped(raw, decimals);
+    if (n != null) {
+      const p = 10 ** decimals;
+      n = Math.round(n * p) / p;
+      if (min != null) n = Math.max(min, n);
+      if (max != null) n = Math.min(max, n);
     }
-    let n = Number(raw);
-    if (!Number.isFinite(n)) {
-      setRaw("");
-      onChange(undefined);
-      return;
-    }
-    const p = 10 ** decimals;
-    n = Math.round(n * p) / p;
-    if (min != null) n = Math.max(min, n);
-    if (max != null) n = Math.min(max, n);
-    setRaw(String(n));
+    setRaw(n == null ? "" : raw.includes(",") ? String(n).replace(".", ",") : String(n));
     onChange(n);
   };
 
@@ -82,10 +78,10 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
       onFocus={() => setFocused(true)}
       onChange={(e) => {
         const v = e.target.value;
-        // Allow only a numeric shape (digits + one optional dot); empty allowed.
-        if (v === "" || /^\d*\.?\d*$/.test(v)) {
+        // Digits and one separator; empty allowed.
+        if (/^\d*[.,]?\d*$/.test(v)) {
           setRaw(v);
-          emit(v);
+          onChange(parseTyped(v, decimals));
         }
       }}
       onBlur={() => {

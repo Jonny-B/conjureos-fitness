@@ -350,6 +350,7 @@ function StrengthPlayer({
             </ProgressRing>
           ) : (
             <SetRecorder
+              key={index}
               prescribed={{ reps: step.reps, weightKg: step.weightKg, durationSec: step.durationSec }}
               last={lastSetFor(sessions, normalizeExerciseKey(step.exerciseName))}
               value={entry}

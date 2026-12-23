@@ -545,14 +545,11 @@ function EvalEntrySheet({
   const program = plan.program!;
   const ids = new Set(programWorkout.benchmarkIds ?? (programWorkout.benchmarkId ? [programWorkout.benchmarkId] : []));
   const benchmarks = program.benchmarks.filter((b) => ids.size === 0 || ids.has(b.id));
-  // Raw strings per benchmark id; duration benchmarks get ":min" and ":sec" keys.
-  const [raw, setRaw] = useState<Record<string, string>>({});
+  // Values per benchmark id; duration benchmarks get ":min" and ":sec" keys.
+  const [typed, setTyped] = useState<Record<string, number | undefined>>({});
   const [busy, setBusy] = useState(false);
 
-  const numOf = (key: string): number => {
-    const n = Number((raw[key] ?? "").replace(/[^0-9.]/g, ""));
-    return Number.isFinite(n) ? n : 0;
-  };
+  const numOf = (key: string): number => typed[key] ?? 0;
 
   const entries = (): ManualBenchmarkEntry[] =>
     benchmarks
@@ -578,9 +575,15 @@ function EvalEntrySheet({
     }
   };
 
-  const setKey = (key: string, v: string) => {
-    if (v === "" || /^\d*\.?\d*$/.test(v)) setRaw((prev) => ({ ...prev, [key]: v }));
-  };
+  const fieldFor = (key: string, label: string, placeholder: string, decimals: number) => (
+    <NumberField
+      value={typed[key]}
+      decimals={decimals}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(n) => setTyped((prev) => ({ ...prev, [key]: n }))}
+    />
+  );
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
@@ -602,36 +605,12 @@ function EvalEntrySheet({
               <span>{b.name}</span>
               {b.metric === "durationSec" ? (
                 <div className="row gap eval-entry-duration">
-                  <input
-                    className="text-input"
-                    inputMode="numeric"
-                    type="text"
-                    placeholder="min"
-                    aria-label={`${b.name} minutes`}
-                    value={raw[`${b.id}:min`] ?? ""}
-                    onChange={(e) => setKey(`${b.id}:min`, e.target.value)}
-                  />
-                  <input
-                    className="text-input"
-                    inputMode="numeric"
-                    type="text"
-                    placeholder="sec"
-                    aria-label={`${b.name} seconds`}
-                    value={raw[`${b.id}:sec`] ?? ""}
-                    onChange={(e) => setKey(`${b.id}:sec`, e.target.value)}
-                  />
+                  {fieldFor(`${b.id}:min`, `${b.name} minutes`, "min", 2)}
+                  {fieldFor(`${b.id}:sec`, `${b.name} seconds`, "sec", 2)}
                 </div>
               ) : (
                 <div className="row gap eval-entry-value">
-                  <input
-                    className="text-input"
-                    inputMode="decimal"
-                    type="text"
-                    placeholder="0"
-                    aria-label={b.name}
-                    value={raw[b.id] ?? ""}
-                    onChange={(e) => setKey(b.id, e.target.value)}
-                  />
+                  {fieldFor(b.id, b.name, "0", b.metric === "reps" ? 0 : 2)}
                   <span className="muted small eval-entry-unit">{entryUnitLabel(b, units)}</span>
                 </div>
               )}
@@ -750,7 +729,9 @@ function ExerciseGoalSection({ target, nonce = 0 }: { target: number; nonce?: nu
 
 function TrendsPanel({ profile }: { profile: Profile | null }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [input, setInput] = useState("");
+  const [shown, setShown] = useState<number | undefined>(undefined);
+  // A new key empties the field after a log, even while it still has the caret.
+  const [logged, setLogged] = useState(0);
 
   const reload = async () => {
     const repo = await getRepository();
@@ -763,13 +744,13 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
   const units = profile?.units ?? "metric";
 
   const add = async () => {
-    const shown = Number(input);
-    if (!Number.isFinite(shown) || shown <= 0) return;
+    if (!shown) return;
     const kg = weightToKg(shown, units);
     const repo = await getRepository();
     // Store kg to 2 decimals so a 1-decimal lb entry (0.1 lb ≈ 0.045 kg) round-trips.
     await repo.upsertWeight({ date: todayISO(), weightKg: Math.round(kg * 100) / 100 });
-    setInput("");
+    setShown(undefined);
+    setLogged((n) => n + 1);
     await reload();
   };
 
@@ -815,15 +796,15 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
       </section>
 
       <div className="row gap weigh-in">
-        <input
-          className="text-input"
-          type="number"
-          inputMode="decimal"
+        <NumberField
+          key={logged}
+          value={shown}
+          decimals={1}
           placeholder={`Today's weight (${weightUnit(units)})`}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
+          aria-label="Today's weight"
+          onChange={setShown}
         />
-        <button className="btn primary" disabled={!input} onClick={add}>
+        <button className="btn primary" disabled={!shown} onClick={add}>
           Log
         </button>
       </div>

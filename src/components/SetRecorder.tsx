@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SetActual } from "../types";
+import { NumberField } from "./NumberField";
 import { formatSet, overloadSuggestion } from "../features/workoutHistory";
 
 /** What the user actually did on a set, as typed into the recorder — all
@@ -31,11 +32,6 @@ export function SetRecorder({ prescribed, last, value, onChange }: Props) {
   const weighted = prescribed.weightKg != null || last?.weightKg != null || value.weightKg != null;
   const suggestion = overloadSuggestion(last, prescribed);
 
-  const num = (raw: string): number | undefined => {
-    const n = Number(raw);
-    return raw === "" || !Number.isFinite(n) || n < 0 ? undefined : n;
-  };
-
   return (
     <div className="set-recorder">
       {last && <div className="set-lasttime muted small">Last time: {formatSet(last)}</div>}
@@ -43,21 +39,22 @@ export function SetRecorder({ prescribed, last, value, onChange }: Props) {
       <div className="set-fields">
         <label className="set-field">
           <span>Reps</span>
-          <input
-            className="text-input"
-            inputMode="numeric"
-            value={value.reps ?? ""}
-            onChange={(e) => onChange({ ...value, reps: num(e.target.value) })}
+          <NumberField
+            value={value.reps}
+            max={1000}
+            onChange={(reps) => onChange({ ...value, reps })}
+            aria-label="Reps"
           />
         </label>
         {weighted && (
           <label className="set-field">
             <span>Weight (kg)</span>
-            <input
-              className="text-input"
-              inputMode="decimal"
-              value={value.weightKg ?? ""}
-              onChange={(e) => onChange({ ...value, weightKg: num(e.target.value) })}
+            <NumberField
+              value={value.weightKg}
+              max={1000}
+              decimals={2}
+              onChange={(weightKg) => onChange({ ...value, weightKg })}
+              aria-label="Weight"
             />
           </label>
         )}

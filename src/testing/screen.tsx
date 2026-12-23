@@ -28,13 +28,35 @@ export function freshDevice(): Map<string, string> {
   return files;
 }
 
+/** Keep letting work land until `check` stops throwing (real timers, up to 2 s). */
+export async function until(check: () => void): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      return check();
+    } catch (err) {
+      if (i >= 200) throw err;
+      await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+    }
+  }
+}
+
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
+
+const nextTask = () =>
+  new Promise<void>((resolve) => {
+    const c = new MessageChannel();
+    c.port1.onmessage = () => {
+      c.port1.close();
+      resolve();
+    };
+    c.port2.postMessage(0);
+  });
 
 /** Let the screen's own promises land. Works under fake timers too. */
 export const settle = () =>
   act(async () => {
-    for (let i = 0; i < 20; i++) await Promise.resolve();
+    for (let i = 0; i < 25; i++) await nextTask();
   });
 
 export async function mount(el: ReactElement): Promise<HTMLDivElement> {

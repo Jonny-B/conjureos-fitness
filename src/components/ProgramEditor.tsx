@@ -120,6 +120,7 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
                   value={bench.target}
                   min={0}
                   max={100000}
+                  decimals={bench.metric === "reps" ? 0 : 2}
                   aria-label="Benchmark target"
                   onChange={(n) =>
                     setDraft((d) => ({
@@ -210,6 +211,7 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
                           value={s.weightKg == null ? undefined : weightToDisplay(s.weightKg, units)}
                           min={0}
                           max={weightToDisplay(500, units)}
+                          decimals={2}
                           aria-label="Weight"
                           onChange={(n) =>
                             updateSet(wi, ei, si, (x) => ({
