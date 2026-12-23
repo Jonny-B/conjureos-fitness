@@ -51,6 +51,15 @@ const show = (p: Plan | null, onPlanChange = vi.fn(), profile: Profile | null = 
     />,
   );
 
+it("aims for at least the time of a jog without stopping, and at most a mile's (bug hunt D8 L11)", async () => {
+  const time = { metric: "durationSec", unit: "sec", lowerIsBetter: true } as const;
+  await show(plan([
+    bench({ ...time, name: "Continuous easy jog (max time without stopping)", target: 1200 }),
+    bench({ ...time, id: "b2", exerciseKey: "mile", name: "1-mile run", target: 480 }),
+  ]));
+  expect([...document.querySelectorAll(".benchmark-hero-rows .muted")].map((x) => x.textContent)).toEqual(["goal 20:00", "goal ≤ 8:00"]);
+});
+
 it("works out a BMI only from a height the person gave (bug hunt D8 S5)", async () => {
   await (await getRepository()).upsertWeight({ date: "2026-12-20", weightKg: 80 });
   for (const [over, bmi] of [

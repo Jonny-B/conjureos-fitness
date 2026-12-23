@@ -138,6 +138,36 @@ describe("which way a benchmark improves", () => {
     expect(lowerIsBetter(parse({ exercise: "Threshold run", metric: "durationSec", target: 480 }))).toBe(true);
     expect(lowerIsBetter(parse({ exercise: "Easy run", metric: "durationSec", target: 1800, lowerIsBetter: false }))).toBe(false);
   });
+  it("goes by whether the time is for a set amount or as long as it lasts, in older plans too (bug hunt D8 L11)", () => {
+    const old = (name: string) => lowerIsBetter({ name, metric: "durationSec", lowerIsBetter: true });
+    for (const name of [
+      "Continuous easy jog (max time without stopping)",
+      "Continuous 20 min jog",
+      "Longest non-stop run",
+      "Jog as long as possible",
+      "Walk to exhaustion",
+      "Easy jog, no walking breaks",
+      "Ride duration",
+      "Cycling endurance",
+    ]) {
+      expect([name, old(name)]).toEqual([name, false]);
+      expect(lowerIsBetter(parse({ exercise: name, metric: "durationSec", target: 1200 }))).toBe(false);
+    }
+    for (const name of [
+      "1-mile run",
+      "Continuous 1-mile run",
+      "5K run without walking",
+      "Non-stop 2,000 m row",
+      "400m repeats",
+      "Half marathon, no breaks",
+      "100 push-ups without rest",
+      "Endurance circuit for time",
+      "Murph",
+      "Stop-and-go shuttle",
+    ]) {
+      expect([name, old(name)]).toEqual([name, true]);
+    }
+  });
   it("reads a plank saved by an older version the right way round", () => {
     const old = { name: "Forearm Plank", metric: "durationSec", lowerIsBetter: true } as Benchmark;
     expect(lowerIsBetter(old)).toBe(false);
@@ -170,6 +200,12 @@ describe("benchmarkProgress", () => {
     const plank = { name: "Plank", metric: "durationSec", lowerIsBetter: true, target: 120 } as const;
     expect(benchmarkProgress(b(plank, 60, 90))).toBeCloseTo(0.5);
     expect(benchmarkProgress(b(plank, 60, 130))).toBe(1);
+  });
+  it("counts a longer jog as progress (bug hunt D8 L11)", () => {
+    const jog = { name: "Continuous easy jog (max time without stopping)", metric: "durationSec", lowerIsBetter: true, target: 1200 } as const;
+    expect(benchmarkProgress(b(jog, 600, 900))).toBeCloseTo(0.5);
+    expect(benchmarkProgress(b(jog, 600, 1500))).toBe(1);
+    expect(benchmarkProgress(b(jog, 600, 500))).toBe(0);
   });
 });
 

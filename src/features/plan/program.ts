@@ -147,12 +147,20 @@ function parseBenchmark(raw: unknown): Benchmark | null {
 /** Efforts held for time: the longer, the better. "Hang clean" is a lift. */
 const HOLD = /\b(planks?|holds?|hollow|hangs?(?!\s+(power|clean|snatch))|wall[\s-]*sits?|l[\s-]*sits?|handstand|balance|isometric)\b/i;
 
+/** Efforts kept up for as long as the person can... */
+const LASTING =
+  /\b(max(imum)?\.? (time|duration)|longest|as long as|how long|duration|endurance|non[\s-]?stop|continuous(ly)?|(without|no) (a |any )?(stop(s|ping)?|walk(s|ing)?|rest(s|ing)?|breaks?|paus(es?|ing))|(to|until) (exhaustion|failure|fatigue))\b/i;
+/** ...unless the name says how much is to be done: then the time is how fast. */
+const SET_AMOUNT =
+  /\b(\d[\d.,]*[\s-]*(k|km|m|mi|yd|kilomet\w+|met(er|re)s?|yards?)|\d+ (?!min|sec|hour)[a-z-]+s|miles?|laps?|marathon|for time|fastest|time trial)\b/i;
+
 /**
  * Whether a smaller number is the improvement. Read through this, never off the
- * field: older plans have every timed hold saved as "lower is better".
+ * field: older plans have every time saved as "lower is better", a plank and a
+ * jog "without stopping" too.
  */
 export function lowerIsBetter(b: Pick<Benchmark, "name" | "metric" | "lowerIsBetter">): boolean {
-  if (b.metric === "durationSec" && HOLD.test(b.name)) return false;
+  if (b.metric === "durationSec" && (HOLD.test(b.name) || (LASTING.test(b.name) && !SET_AMOUNT.test(b.name)))) return false;
   return b.lowerIsBetter === true;
 }
 
