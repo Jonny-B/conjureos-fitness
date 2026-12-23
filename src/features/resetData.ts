@@ -61,11 +61,16 @@ async function rm(path: string): Promise<void> {
   }
 }
 
-/** Whether the app holds anything to clear. When that cannot be told, it says yes. */
-export async function hasHistory(): Promise<boolean> {
+/** Whether the app holds anything to clear, here or in the account's file, which
+ *  is not taken in without the agreement. When that cannot be told, it says yes. */
+export async function hasHistory({ onlyHere = false } = {}): Promise<boolean> {
   try {
     const repo = await getRepository();
     if ((await repo.getPlan()) || (await repo.listWeights()).length || (await repo.listWorkoutSessions(1)).length) return true;
+    if (!onlyHere && (await vfs.exists("store.json"))) {
+      const file = JSON.parse(await vfs.read("store.json")) as Partial<Record<"plan" | "weights" | "workoutSessions", { length?: number }>>;
+      if (file.plan || file.weights?.length || file.workoutSessions?.length) return true;
+    }
     for (const f of ["coach.json", "coach-chat.json", "plan-archive.json"]) if (await vfs.exists(f)) return true;
     return false;
   } catch {

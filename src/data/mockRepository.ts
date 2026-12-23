@@ -54,6 +54,7 @@ import type {
 import { newId } from "./id";
 import {
   changeTime,
+  clearOne,
   clearRows,
   draftOf,
   forgetOldDeletions,
@@ -943,9 +944,7 @@ export class MockRepository implements Repository {
   }
 
   async clearPlan(): Promise<void> {
-    await this.mutate((s) => {
-      s.plan = null;
-    });
+    await this.mutate((s, now) => clearOne(s, now, "plan"));
   }
 
   async getDayLog(date: string): Promise<DailyCheckoff | null> {

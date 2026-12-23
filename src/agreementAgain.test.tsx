@@ -62,6 +62,25 @@ describe("the agreement screen", () => {
     expect(files.get("health-consent.json")).toBe(OLD);
   });
 
+  it("finds what only the account has, on a new device, and deletes it there", async () => {
+    files.set("health-consent.json", OLD);
+    await (await repo()).savePlan(PLAN);
+    const stored = localStorage.getItem("conjure-fitness:store:v2")!;
+    files = s.freshDevice();
+    files.set("health-consent.json", OLD);
+    files.set("store.json", stored);
+    await open();
+    expect(s.text()).toContain("Your plan and workouts are still here.");
+    await s.tap("Not now");
+    expect(s.text()).toContain("What you saved before is still here.");
+    const { act } = await import("react");
+    const clearAll = () => [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Clear all history"))!.querySelector("button")!;
+    await act(async () => clearAll().click());
+    await act(async () => clearAll().click());
+    await s.until(() => expect(s.text()).toContain("What you saved before is deleted. You can close the app."));
+    expect(files.get("store.json")).not.toContain('"get_fit"');
+  });
+
   it("does not say deleted while the account may still have it", async () => {
     files.set("health-consent.json", OLD);
     await (await repo()).savePlan(PLAN); // and the account's file has not come

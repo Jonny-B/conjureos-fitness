@@ -139,10 +139,12 @@ export function HealthConsentGate({
               <ResetHealthData
                 onDataCleared={() => {
                   onDataCleared?.();
-                  void Promise.all([hasHistory(), reachedAccount()]).then(([left, reached]) => {
+                  void (async () => {
+                    const reached = await reachedAccount();
+                    const left = await hasHistory({ onlyHere: !reached });
                     setLeaving(!reached);
                     setStored(left);
-                  });
+                  })();
                 }}
               />
             </>
