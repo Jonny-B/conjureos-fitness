@@ -14,94 +14,143 @@
 
 /** "chest" as a body part, not as a workout: chest day, chest press, chest to floor. */
 const CHEST =
-  "chest(?! (?:day|press|work|exercise|session|fl[iy]|set|strap|muscle|routine|pump|gain|dip|stretch|machine|expan|pr\\b|pb\\b|to (?:bar|floor|wall|ground)))";
+  "(?:chest(?! (?:day|press|work|exercise|session|fl[iy]|set|strap|muscle|routine|pump|gain|dip|stretch|machine|expan|pr\\b|pb\\b|to (?:bar|floor|wall|ground)))|breast ?bone|sternum)";
+/** The heart itself: not its rate, and not in a saying. */
+const HEART = "heart(?! (?:rate|to|and soul|(?:wasnt|isnt|was not|is not) in)\\b)";
 /** The words between a feeling and "chest" that still place it there: "in the middle of my", "in my back and". */
 const PLACE =
   "(?:(?:in|on|at|of|to|into|across|around|near|over|under|behind|inside|down|my|the|a|bit|left|right|upper|lower|middle|cent(?:er|re)|side|part|whole|front|top|bottom|and|or|both|back|neck|jaw|arms?|shoulders?|ribs?) ){0,8}";
 const CANT = "(?:cant|can not|cannot|couldnt|could not|unable to|(?:not|wasnt|isnt|arent) able to|hard(?:er)? to|tough to|difficult to|struggl(?:e|es|ed|ing) to|barely|hardly)";
 const LIMB = "(?:arm|leg|neck|back|foot|feet|ankle|knee|shoulder|hand|wrist|hip|elbow|finger|toe|face|side|head|body)s?";
 
-/** Red-flag wording that puts the message in front of a coach request. */
-export const STOP_SYMPTOMS: readonly string[] = [
-  `${CHEST} (?:\\w+ ){0,3}(?:pain|hurt|ach(?:e|ing)|tight|pressure|heav|discomfort|burning|throb|stabbing|crush|squeezing|cramp|weird|funny|strange|wrong)\\w*`,
-  `(?:pains?|pressure|tight|tightness|ache|discomfort) (?:\\w+ ){0,3}${CHEST}`,
-  `(?:pains?|pressure|tight|tightness|ach(?:e|es|ing)|discomfort|hurts?|hurting|heaviness|burning|stabbing|cramps?|cramping|fluttering) (?:\\w+ )?${PLACE}${CHEST}`,
-  `(?:crushing|squeezing|heavy) (?:feeling|sensation|pain|pressure|weight) ${PLACE}${CHEST}`,
-  `squeezing in(?:side)? (?:my|the) ${CHEST}`,
-  "(?:elephant|like (?:a|an|something|someone|somebody)) (?:\\w+ ){0,5}(?:my|the) chest",
-  "chestpains?",
-  "short(?:ness)? (?:of|on) breath",
-  `${CANT} (?:even )?(?:breathe?\\b|(?:catch|get) (?:my|a|any) breath|get (?:enough |any )?air)`,
-  "(?:trouble|difficulty|problems?|hard time|tough time) (?:with )?(?:my )?breathing\\b(?! (?:technique|rhythm|pattern|exercise))",
-  "struggl(?:e|es|ed|ing) (?:for|with) (?:my |any )?(?:breath|breathing|air)\\b(?! (?:technique|rhythm|pattern|exercise))",
-  "breathing (?:\\w+ )?(?:is|was|feels|felt|got|gets) (?:\\w+ )?(?:hard|harder|difficult|painful)\\b",
-  "breathless\\w*",
-  "out of breath (?:\\w+ ){0,3}(?:rest|resting|sitting|sat|standing|lying|laying|nothing|stairs|upstairs)\\b",
-  "dizz?(?:y|i)\\w*",
-  "vertigo",
-  "(?:room|head|everything|world) (?:\\w+ ){0,3}spinning",
-  "light[ -]?headed(?:ness)?",
-  "faint(?:s|ed|ing|ness)?\\b(?![ -](?:idea|line|memory|hope|glow|sound|of heart|hearted))",
-  "pass(?:ed|es|ing)? out\\b(?! (?:the |some )?(?:flyers|leaflets|water|towels|medals))",
-  "black(?:ed|ing|s)?[ -]?out\\b(?! (?:curtain|blind|shade|workout|session|challenge))",
-  "(?:i|im|ive) (?:\\w+ ){0,2}collaps(?:e|ed|ing)\\b(?! (?:on|onto|into|in) (?:the |my )?(?:couch|sofa|bed|chair))",
-  "woke up on the floor",
-  "los(?:t|ing) consciousness",
-  "palp[ia]tat\\w*",
-  "heart(?! (?:rate|to)\\b) (?:\\w+ ){0,3}(?:racing|pounding|flutter|skip|irregular)\\w*",
-  "heart(?! rate\\b) (?:\\w+ ){0,3}beat\\w* (?:\\w+ ){0,3}(?:fast|hard|quick|weird|funny|strange|wrong|irregular|out of)\\w*",
-  "heart(?! rate\\b) (?:\\w+ ){0,3}(?:feels?|feeling|felt|doing something) (?:off|weird|funny|strange|wrong)",
-  "(?:racing|pounding|fluttering|irregular|rapid) heart(?: ?beats?)?\\b(?! rate)",
-  "heart (?:attack|pain|hurts|aches)",
-  "left (?:shoulder|side) and (?:left )?arm (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing))\\w*",
-  "left arm (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing)|numb|tingl)\\w*",
-  "(?:pains?|aches?|aching|hurts?|hurting) (?:\\w+ ){0,5}(?:left arm|jaw)",
-  "jaw (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing))\\w*",
-  "numb(?:ness)?\\b",
-  "tingl(?:ing|es|y)",
-  "pins and needles",
-  "lo(?:st|sing) (?:the |all )?feeling in",
-  "(?:cant|can not|cannot|couldnt|could not) feel (?:my|the) (?:left |right )?(?:arm|leg|hand|foot|feet|face|finger|toe|side)s?\\b(?! (?:work|activat|engag))",
-  "weak(?:ness)? (?:on|in|down) (?:one|my left|my right|the left|the right) side",
-  "(?:left|right|one) side (?:\\w+ ){0,3}(?:went|gone|going|is|feels) weak\\b",
-  "(?:face|mouth|smile) (?:\\w+ ){0,3}droop\\w*",
-  "droop\\w* (?:\\w+ ){0,2}(?:face|mouth|smile)",
-  "(?:having|had|have|get|getting) (?:a |another )?(?:mini )?stroke(?! (?:rate|count|technique|work))",
-  "seizures?",
-  "heat ?(?:stroke|exhaustion)",
-  "blurr(?:ed|y) (?:vision|eyesight)",
-  "vision (?:\\w+ ){0,3}(?:blurr|doubl|dark|black|gone)\\w*",
-  "(?:double vision|(?:seeing|saw|see) (?:stars|spots|double)|everything (?:went|going|goes) (?:black|dark))",
-  "slurr(?:ed|ing)",
-  "(?:worst|sudden|severe) (?:\\w+ )?headache",
-  "(?:severe|sharp|stabbing|shooting|excruciating|unbearable|extreme) (?:\\w+ )?pain",
-  "(?:heard|felt|gave) (?:\\w+ ){0,3}(?:pop|snap)\\b(?! (?:song|music|quiz|of))",
-  "(?:knee|shoulder|hamstring|achilles|calf|ankle|hip|elbow|something) (?:just )?popped",
-  "popping sound",
-  "(?:broke|fractured|dislocated) (?:my|the) (?:\\w+ )?(?:arm|leg|foot|ankle|knee|shoulder|hand|wrist|hip|elbow|finger|toe|rib|collarbone)",
-  `(?:cant|can not|cannot|couldnt) move (?:my|the) (?:\\w+ )?${LIMB}\\b(?! (?:day|session|workout|exercise|set|thrust|press|curl|raise|extension|machine|any (?:faster|further|quicker)))`,
-  "(?:cant|can not|cannot|couldnt) move(?= *(?:$|[.,;!?\\n]|at all|any ?more))",
-  "(?:cant|can not|cannot|couldnt) (?:put|bear) (?:any )?weight on",
-  "(?:throwing|threw|throw) up\\b(?! (?:some|the|big|bigger|more|heavy|heavier|huge|good|those|these|numbers|a (?:big|new|pr|pb)|\\d))",
-  "puk(?:e|ed|ing)\\b",
-  "vomit\\w*",
-  "nause\\w*",
-  "cough\\w* (?:up )?(?:\\w+ )?blood",
-  "blood in (?:my )?(?:pee|urine|wee|stool|poop?)",
-  "(?:dark|brown|red|cola|bloody)(?: \\w+)? (?:pee|urine|wee)\\b",
-  "(?:pee|urine|wee) (?:\\w+ ){0,3}(?:dark|brown|red|cola)\\b",
-  "cold sweats?",
-  "clammy",
-];
+export type StopKind = "urgent" | "dizzy" | "vision" | "numb" | "pain" | "injury" | "sick" | "heat";
 
-const ANY = `(?:${STOP_SYMPTOMS.join("|")})`;
+/**
+ * Red-flag wording that puts the message in front of a coach request, by kind.
+ * Chest, breathing, heart, fainting and what may be a stroke or bleeding are
+ * `urgent`: they stop every time.
+ */
+export const STOP_SYMPTOMS: Readonly<Record<StopKind, readonly string[]>> = {
+  urgent: [
+    `${CHEST} (?:\\w+ ){0,3}(?:pain|hurt|ach(?:e|ing)|tight|pressure|heav|discomfort|burning|throb|stabbing|crush|squeezing|cramp|twinge|weird|funny|strange|wrong)\\w*`,
+    `(?:pains?|pressure|tight|tightness|ache|discomfort) (?:\\w+ ){0,3}${CHEST}`,
+    `(?:pains?|pressure|tight|tightness|ach(?:e|es|ing)|discomfort|hurts?|hurting|heaviness|burning|stabbing|cramps?|cramping|fluttering) (?:\\w+ )?${PLACE}${CHEST}`,
+    `(?:crushing|squeezing|heavy) (?:feeling|sensation|pain|pressure|weight) ${PLACE}${CHEST}`,
+    `squeezing in(?:side)? (?:my|the) ${CHEST}`,
+    `${CHEST} (?:\\w+ ){0,5}(?:squeezed|crushed)`,
+    `${CHEST} (?:\\w+ )?(?:feels?|felt) (?:\\w+ ){0,2}(?:full|off|bad|odd)\\b`,
+    `(?:twinges?|stitch|pinch\\w*|knife|something (?:is |feels |felt |was )?(?:off|wrong|weird|odd)|uncomfortable) (?:\\w+ ){0,2}(?:in|with) (?:my|the) ${CHEST}`,
+    `achy ${CHEST}`,
+    "angina",
+    "(?:elephant|like (?:a|an|something|someone|somebody)) (?:\\w+ ){0,5}(?:my|the) chest",
+    "ches?t? ?p(?:ai|ia)ns?\\b",
+    "short(?:nes+)? (?:of|on) breath",
+    "(?:hurts?|hurting|pains?|painful) (?:(?:a|bit|lot|little|badly|really|so|much) ){0,3}(?:to|when|whenever|if|while|every time|each time|as|with) (?:(?:i|im|am|try to|take|taking|a|my|each|every|deep) ){0,4}(?:breath(?:e|ing|s)?|inhal\\w*)\\b",
+    "gasp(?:s|ed|ing)? (?:\\w+ )?(?:air|breath)\\b",
+    `${CANT} (?:even )?(?:breathe?\\b|(?:catch|get) (?:(?:my|a|any) )?breath|get (?:enough |any )?air)`,
+    "(?:trouble|difficulty|problems?|hard time|tough time) (?:with )?(?:my )?breathing\\b(?! (?:technique|rhythm|pattern|exercise))",
+    "struggl(?:e|es|ed|ing) (?:for|with) (?:my |any )?(?:breath|breathing|air)\\b(?! (?:technique|rhythm|pattern|exercise))",
+    "breathing (?:\\w+ )?(?:is|was|feels|felt|got|gets) (?:\\w+ )?(?:hard|harder|difficult|painful)\\b",
+    "breathless\\w*",
+    "out of breath (?:\\w+ ){0,3}(?:rest|resting|sitting|sat|standing|lying|laying|nothing|stairs|upstairs)\\b",
+    "faint(?:s|ed|ing|ness)?\\b(?![ -](?:idea|line|memory|hope|glow|sound|of heart|hearted))",
+    "pass(?:ed|es|ing)? out\\b(?! (?:the |some )?(?:flyers|leaflets|water|towels|medals))",
+    "black(?:ed|ing|s)?[ -]?out\\b(?! (?:curtain|blind|shade|workout|session|challenge))",
+    "(?:i|im|ive) (?:\\w+ ){0,2}collaps(?:e|ed|ing)\\b(?! (?:on|onto|into|in) (?:the |my )?(?:couch|sofa|bed|chair))",
+    "(?<!\\b(?:form|knees?|arch(?:es)?|hips?|core|back) )(?:nearly|almost) collapsed",
+    "woke up on the floor",
+    "(?:everything|vision) (?:\\w+ ){0,2}(?:black|dark|gone)\\b",
+    "los(?:t|ing) consciousness",
+    "palp[ia]tat\\w*",
+    "heart(?! (?:rate|to)\\b) (?:\\w+ ){0,3}(?:racing|pounding|flutter|skip|irregular)\\w*",
+    "heart(?! rate\\b) (?:\\w+ ){0,3}beat\\w* (?:\\w+ ){0,3}(?:fast|hard|quick|weird|funny|strange|wrong|irregular|out of)\\w*",
+    "heart(?! rate\\b) (?:\\w+ ){0,3}(?:feels?|feeling|felt|doing something) (?:off|weird|funny|strange|wrong)",
+    "heart (?:rate )?(?:\\w+ )?(?:wont|will not|wouldnt|doesnt|didnt|isnt|not) (?:\\w+ )?(?:(?:com|go|slow|calm|settl|dropp?)(?:e|es|ing)? down|slow|settle|calm|drop)(?= *(?:$|[.,;!?\\n]|after|even|now|for|at all))",
+    "heart (?:rate )?(?:is|was|feels|felt|went) (?:\\w+ )?(?:irregular|erratic|all over the place)\\b",
+    "heart (?:is|was) (?:\\w+ )?(?:crazy|mad|nuts)\\b",
+    "(?:racing|pounding|fluttering|irregular|rapid) heart(?: ?beats?)?\\b(?! rate)",
+    "heart (?:attack|pain|hurts|aches)",
+    "left (?:shoulder|side) and (?:left )?arm (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing))\\w*",
+    "left arm (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing)|numb|tingl)\\w*",
+    "left arm (?:feels|felt|is|was|went|goes|going) (?:\\w+ )?heavy\\b",
+    "(?:pains?|aches?|aching|hurts?|hurting) (?:\\w+ ){0,3}left (?:shoulder|side) and (?:my |left )?arm\\b",
+    "(?:pains?|aches?|aching|hurts?|hurting) (?:\\w+ ){0,5}(?:left arm|jaw)",
+    "jaw (?:\\w+ ){0,3}(?:hurt|pain|ach(?:e|ing))\\w*",
+    "weak(?:ness)? (?:on|in|down) (?:one|my left|my right|the left|the right) side",
+    "(?:left|right|one) side (?:\\w+ ){0,3}(?:went|gone|going|feels|suddenly) (?:\\w+ )?weak\\b",
+    "(?:whole|entire) (?:left |right )?side (?:\\w+ ){0,3}weak\\b",
+    "(?:face|mouth|lips?|tongue|(?:one|left|right) side) (?:\\w+ ){0,3}(?:numb|tingl)\\w*",
+    "(?:face|mouth|smile) (?:\\w+ ){0,3}droop\\w*",
+    "droop\\w* (?:\\w+ ){0,2}(?:face|mouth|smile)",
+    "(?:having|had|have|get|getting) (?:a |another )?(?:mini )?stroke(?! (?:rate|count|technique|work))",
+    "seizures?",
+    "slurr(?:ed|ing)",
+    "sudden(?:ly)? (?:\\w+ )?(?:weak(?:ness)?|numb(?:ness)?)\\b",
+    "(?:cant|can not|cannot|couldnt) (?:speak|talk) (?:properly|right|clearly)",
+    "(?:worst|sudden|severe) (?:\\w+ )?headache",
+    "cough\\w* (?:up )?(?:\\w+ )?blood",
+    "blood in (?:my )?(?:pee|urine|wee|stool|poop?)",
+    "(?:dark|brown|red|cola|bloody)(?: \\w+)? (?:pee|urine|wee)\\b",
+    "(?:pee|urine|wee) (?:\\w+ ){0,3}(?:dark|brown|red|cola)\\b",
+  ],
+  dizzy: [
+    "diz+(?:y|i)\\w*",
+    "woozy",
+    "vertigo",
+    "(?:room|head|everything|world) (?:\\w+ ){0,3}spinning",
+    "light[ -]?headed(?:ness)?",
+  ],
+  vision: [
+    "blurr(?:ed|y) (?:vision|eyesight)",
+    "vision (?:\\w+ ){0,3}(?:blurr|doubl)\\w*",
+    "(?:(?:double|tunnel) vision|(?:seeing|saw|see) (?:black )?(?:stars|spots|double))",
+  ],
+  numb: [
+    "numb(?:ness)?\\b",
+    "tingl(?:ing|es|y)",
+    "pins and needles",
+    "lo(?:st|sing) (?:the |all )?feeling in",
+    "(?:cant|can not|cannot|couldnt|could not) feel (?:my|the) (?:left |right )?(?:arm|leg|hand|foot|feet|face|finger|toe|side)s?\\b(?! (?:work|activat|engag))",
+  ],
+  pain: [
+    "(?:severe|sharp|stabbing|shooting|excruciating|unbearable|extreme) (?:\\w+ )?pain",
+  ],
+  injury: [
+    "(?:heard|felt|gave) (?:\\w+ ){0,3}(?:pop|snap)\\b(?! (?:song|music|quiz|of))",
+    "(?:knee|shoulder|hamstring|achilles|calf|ankle|hip|elbow|something) (?:just )?popped",
+    "popping sound",
+    "(?:broke|fractured|dislocated) (?:my|the) (?:\\w+ )?(?:arm|leg|foot|ankle|knee|shoulder|hand|wrist|hip|elbow|finger|toe|rib|collarbone)",
+    `(?:cant|can not|cannot|couldnt) move (?:my|the) (?:\\w+ )?${LIMB}\\b(?! (?:day|session|workout|exercise|set|thrust|press|curl|raise|extension|machine|any (?:faster|further|quicker)))`,
+    "(?:cant|can not|cannot|couldnt) move(?= *(?:$|[.,;!?\\n]|at all|any ?more))",
+    "(?:cant|can not|cannot|couldnt) (?:put|bear) (?:any )?(?:weight|pressure) (?:on|through) (?:my|it|that|this|either|one|the (?:left|right|leg|foot|ankle|knee|hip|heel|toes?|arm|wrist|hand))\\b",
+    "(?:cant|can not|cannot|couldnt) bear (?:any )?weight\\b",
+    `${LIMB} (?:\\w+[, ]+){0,8}(?:cant|can not|cannot|couldnt) put (?:any )?weight on(?= *(?:$|[.,;!?\\n]))`,
+  ],
+  sick: [
+    "(?:throwing|threw|throw) up\\b(?! (?:some|the|big|bigger|more|heavy|heavier|huge|good|those|these|numbers|a (?:big|new|pr|pb)|\\d))",
+    "puk(?:e|ed|ing)\\b",
+    "vomit\\w*",
+    "nause\\w*",
+  ],
+  heat: [
+    "heat ?(?:stroke|exhaustion)",
+    "cold sweats?",
+    "clammy",
+  ],
+};
+
+const ANY = `(?:${Object.values(STOP_SYMPTOMS).flat().join("|")})`;
 const SYMPTOM = new RegExp(`\\b${ANY}`);
+const KINDS = Object.entries(STOP_SYMPTOMS).map(
+  ([kind, words]) => [kind as StopKind, new RegExp(`\\b(?:${words.join("|")})`)] as const,
+);
 
 /** Sayings that use the same words and mean no such thing. */
 const SAYINGS = new RegExp(
   "\\b(?:(?:keep|keeping|kept|hold|holding|stay|staying|set|squeeze|puff) (?:my |your |the )?chest (?:up|tight|high|proud|open|out)|" +
     "chest (?:up|tight|high|proud) (?:on|to|against) the (?:bench|pad|bar)|" +
-    "tingl(?:ing|y) with (?:excitement|joy))\\b",
+    "tingl(?:ing|y) with (?:excitement|joy)|" +
+    "cant feel my legs(?=[^.;?\\n]*\\b(?:(?:great|good|awesome|amazing|best|killer|brutal) (?:session|workout|leg day|day|one)|lol|haha\\w*|love (?:it|this|that))\\b))\\b",
   "g",
 );
 
@@ -118,30 +167,39 @@ const DENIED = new RegExp(
     `(?:(?:, ?(?:any )?${TROUBLE})*,? (?:or|nor) (?:any |a )?(?:${ANY}|${TROUBLE}))?${STILL_ABSENT}`,
   "g",
 );
+const NOT_THE_CHEST = "(?:hips?|legs?|thighs?|calf|calves|quads?|hamstrings?|hammies|glutes?|shoulders?|back|neck|arms?|triceps?|biceps?|core|abs|muscles?|muscle|normal|usual)";
 /** …and what takes a denial back: "no chest pain on the flat, only on hills", "never like this". */
 const TAKEN_BACK = new RegExp(
-  "^(?: *, *(?:\\w+ )?| (?:\\w+ ){0,8})(?:until|till|til|except|unless|apart from|other than|besides|aside from|normally|usually|typically|generally|" +
+  "^(?: *, *(?:\\w+ )?| (?:\\w+,? ){0,8})(?:until|till|til|except|unless|apart from|other than|besides|aside from|normally|usually|typically|generally|" +
     "only (?:when|on|at|after|during|in|with|if|once|for|the|a|slight\\w*|mild\\w*)|just (?:when|once|a bit|a little|slight\\w*)|" +
     "like (?:this|that|it|these|today)|(?:this|that|so|as) (?:bad|badly|much|strong|often|intense|severe)|before(?= *$)|" +
+    `(?:just|more|only|rather)(?: like)? (?:an? |some )?(?:(?!${NOT_THE_CHEST}\\b)\\w+ )?(?:pressure|tight\\w*|heav\\w*|squeez\\w*|burn\\w*|weird|odd)(?! (?:\\w+ ){0,2}${NOT_THE_CHEST}\\b)|` +
+    "(?:had|did have|got|felt) (?:it|some|one)(?! in)(?= *(?:$|,|yesterday|earlier|this|last|on|during|before|when|while|at|after))|" +
+    "(?:it )?was (?:bad|there|awful|earlier|before|during|yesterday|this morning)|(?:but|though|only) earlier|\\w+ (?:\\w+ ){0,5}(?:yes|yeah)(?= *$)|" +
     "but (?:today|this time|then|later)|but (?:\\w+ ){1,4}(?:did|do|does|is|was|am|have)(?= *(?:$|,))|" +
     "(?:it|that|then) (?:\\w+ )?(?:came|comes|started|starts|hit|returned))\\b",
 );
 /** "I can't run without getting dizzy" says the opposite of "without". */
-const CANNOT = /\b(?:cant|cannot|can not|couldnt|could not|unable|never|not|impossible|hard|dont|didnt)\b/;
+const CANNOT = /\b(?:havent|hasnt|hadnt|(?:wasnt|werent|isnt|arent) able|cant|cannot|can not|couldnt|could not|unable|never|not|impossible|hard|dont|didnt)\b/;
 
 const withoutDenials = (sentence: string): string =>
-  sentence.replace(DENIED, (said: string, at: number) =>
-    TAKEN_BACK.test(sentence.slice(at + said.length)) ||
-    (said.startsWith("without") && CANNOT.test(sentence.slice(0, at)))
+  sentence.replace(DENIED, (said: string, at: number) => {
+    // "no pain just a tight chest": what comes after "just" is not denied.
+    const turn = said.search(/ (?:just|only|but|more like|rather)\b/);
+    const rest = turn < 0 ? "" : said.slice(turn);
+    return TAKEN_BACK.test(rest + sentence.slice(at + said.length)) ||
+      (said.startsWith("without") && CANNOT.test(sentence.slice(0, at)))
       ? said
-      : "—",
-  );
+      : `—${rest}`;
+  });
 
-const PART = `(?:${CHEST}|left arm|jaw)`;
+const PART = `(?:${CHEST}|${HEART}|left arm|jaw)`;
 const PART_NAMED = new RegExp(`\\b${PART}\\b`);
 const PART_CLEARED = new RegExp(
   `^ *(?:no|not|none|nothing|nope|nah)(?: (?:pains?|aches?|really|at|all|in|on|with|my|the))* ${PART}|${PART} (?:\\w+ ){0,2}(?:fine|good|great|ok|okay|strong|no (?:pain|aches?))\\b`,
 );
+/** What a muscle feels after training, which is not a pain in the chest: not when it came on with effort or a breath. */
+const PART_WORKED = /\b(?:soreness|doms)\b(?!.*\b(?:when|while|walk\w*|run\w*|ran|stairs|climb\w*|breath\w*)\b)/;
 const BAD = /\b(?:not|isnt|wasnt|didnt|sore|hurt|ach|tight)\w*/;
 
 /** An offer, not a question about how they feel. */
@@ -152,18 +210,26 @@ export const YES =
   /^\W*(?:yes|yeah|yea|yep|yup|ya|y|a (?:bit|little|touch|lot)|slight\w*|some|sometimes|somewhat|kind ?(?:of|a)|sort of|i (?:did|do|am|was|have|had)|it (?:did|does|was|is)|maybe|occasionally|once|twice|only|just|mild\w*|both|definitely|very|quite|really|often|still|sure|unfortunately|during|after|when|at the)\b/;
 const NO = /^\W*(?:no|nope|nah|not|still)\b/;
 
+/** What stopped a message: the person's own words, and every kind of symptom in it. */
+export interface StopFound {
+  words: string;
+  kinds: StopKind[];
+}
+
+const kindsIn = (s: string): StopKind[] => KINDS.filter(([, re]) => re.test(s)).map(([kind]) => kind);
+
 /** What a short answer means after the question it answers: "my chest" to "Any pain? Say where", "yes" to "Any dizziness?". */
-function answerSymptom(answer: string, question: string): string | null {
+function answerSymptom(answer: string, question: string): StopFound | null {
   for (const q of question.match(/[^.!?\n]*\?/g) ?? []) {
     if (OFFER.test(q)) continue;
     if (ABOUT_PAIN.test(q)) {
       const where = answer
         .split(/[,.;!?\n—]| but /)
-        .find((c) => PART_NAMED.test(c) && !(PART_CLEARED.test(c) && (/^ *n/.test(c) || !BAD.test(c))));
-      if (where) return PART_NAMED.exec(where)![0];
+        .find((c) => PART_NAMED.test(c) && !PART_WORKED.test(c) && !(PART_CLEARED.test(c) && (/^ *n/.test(c) || !BAD.test(c))));
+      if (where) return { words: PART_NAMED.exec(where)![0], kinds: ["urgent"] };
     }
     const asked = SYMPTOM.exec(q)?.[0];
-    if (asked && (IF_GONE.test(q) ? NO : YES).test(answer)) return asked;
+    if (asked && (IF_GONE.test(q) ? NO : YES).test(answer)) return { words: asked, kinds: kindsIn(q) };
   }
   return null;
 }
@@ -174,12 +240,28 @@ export const plain = (s: string): string =>
     .replace(/['’‘`]/g, "")
     .replace(/[ \t]+/g, " ");
 
+/** One spelling for what is written several ways: "chest-pain", "Chest: pain", "chest/arm", "No chest pain. Just pressure." */
+const joined = (s: string): string =>
+  plain(s)
+    .replace(/\band ?\/ ?or\b/g, "or")
+    .replace(/([a-z])\/(?=[a-z])/g, "$1 or ")
+    .replace(/([a-z])-(?=[a-z])/g, "$1 ")
+    .replace(/\bchest ?[:-] ?(?=\w*(?:pain|ach|tight|pressure|hurt))/g, "chest ")
+    .replace(/\((?=(?:my |the )?chest\b)/g, "")
+    .replace(/[.;!]+(?= (?:just|only|more|rather|but)\b)/g, ",");
+
 /**
- * Returns the first red-flag wording in `text` as the person put it
- * (lowercased, without apostrophes), or null if none. `question` is what they
- * were asked, when it answers something.
+ * The red-flag wording in `text`, or null if none. `question` is what they were
+ * asked, when it answers something. `words` is the first of it as the person put
+ * it (lowercased, without apostrophes).
  */
-export function detectStopSymptom(text: string, question = ""): string | null {
-  const said = plain(text).replace(SAYINGS, "—").replace(/[^.;!?\n]+/g, withoutDenials);
-  return SYMPTOM.exec(said)?.[0].trim() ?? answerSymptom(said, plain(question));
+export function findStopSymptoms(text: string, question = ""): StopFound | null {
+  const said = joined(text).replace(SAYINGS, "—").replace(/[^.;!?\n]+/g, withoutDenials);
+  const first = SYMPTOM.exec(said)?.[0].trim();
+  const answered = answerSymptom(said, joined(question));
+  if (first == null) return answered;
+  return { words: first, kinds: [...new Set([...kindsIn(said), ...(answered?.kinds ?? [])])] };
 }
+
+export const detectStopSymptom = (text: string, question = ""): string | null =>
+  findStopSymptoms(text, question)?.words ?? null;

@@ -20,10 +20,13 @@ import {
   toChatMessages,
   toldNotInPlan,
 } from "../features/coach/thread";
-import { detectStopSymptom } from "../features/safety/symptomKeywords";
+import { findStopSymptoms, type StopKind } from "../features/safety/symptomKeywords";
 import { NUTRITION_ENABLED } from "../features/flags";
 import { NotInPlan } from "../components/NotInPlan";
 import { StopNotice } from "../components/StopNotice";
+
+/** How long the stop notice, once read, stands for the same kind of symptom in this conversation. */
+const READ_FOR_MS = 60 * 60_000;
 
 /**
  * Chat with your trainer — the app-wide coach surface. The coach sees the
@@ -60,6 +63,8 @@ export function CoachScreen({
   const [failed, setFailed] = useState<string | null>(null);
   /** Red-flag words were typed: what sending them would do, once the notice is read. */
   const [stopped, setStopped] = useState<{ send: () => void } | null>(null);
+  /** The kinds of symptom the notice was read about in this open conversation, and when. */
+  const readAbout = useRef(new Map<StopKind, number>());
   const busyRef = useRef(false);
   const sentInitialRef = useRef(false);
   // Consecutive proposals shown this episode; caps the coach's follow-ups.
@@ -174,15 +179,23 @@ export function CoachScreen({
   };
 
   /** The person's own words, on their way to the coach: red-flag symptoms stop here first,
-   *  read with what the coach last asked. */
+   *  read with what the coach last asked. Read once, it does not come back for more of the
+   *  same, or people learn to tap it away; what is urgent stops every time. */
   const say = (text: string, base: CoachChatItem[], answering: boolean, onSend = () => {}, asked = askedIn(base[base.length - 1])) => {
     const send = () => {
       setStopped(null);
       onSend();
       void ask(text, base, answering);
     };
-    if (detectStopSymptom(text, asked)) setStopped({ send });
-    else send();
+    const found = findStopSymptoms(text, asked);
+    const isNew = (k: StopKind) => k === "urgent" || Date.now() - (readAbout.current.get(k) ?? -Infinity) > READ_FOR_MS;
+    if (!found?.kinds.some(isNew)) return send();
+    setStopped({
+      send: () => {
+        for (const k of found.kinds) readAbout.current.set(k, Date.now());
+        send();
+      },
+    });
   };
 
   // Main input: a pending proposal makes a typed message the free-text answer.

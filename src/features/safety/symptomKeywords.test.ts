@@ -3,7 +3,7 @@
  * coach, as people write them. When a sentence could be either, it stops.
  */
 import { describe, expect, it } from "vitest";
-import { detectStopSymptom } from "./symptomKeywords";
+import { detectStopSymptom, findStopSymptoms } from "./symptomKeywords";
 
 const PAIN_Q = "Any aches or pain during the session? Say where, or “none”.";
 
@@ -105,6 +105,67 @@ const STOPS = [
   "I don't get dizzy but today I did",
   "I can't run without chest pain",
   "couldn't finish without getting dizzy",
+  // Bug hunt D8 review 2 S3: what went straight through.
+  "no chest pain, just pressure",
+  "no chest pain, just tightness",
+  "No chest pain. Just pressure.",
+  "no chest pain just a tight feeling",
+  "no pain just tight chest",
+  "wasn't chest pain, more like tightness",
+  "not chest pain exactly, more pressure",
+  "no chest pain now, had it this morning",
+  "no chest pain today, had some yesterday",
+  "no chest pain anymore, it was bad this morning",
+  "no chest pain now but earlier yes",
+  "not dizzy now, but was earlier",
+  "I'm not dizzy now but I was during the squats",
+  "no chest pain during warm up but in the last set yes",
+  "I haven't been able to train without chest pain",
+  "chest-pain",
+  "Chest: pain",
+  "chest - painful",
+  "pain (chest)",
+  "pain/chest",
+  "chest/arm pain",
+  "left-arm pain",
+  "hurts to breathe",
+  "it hurts when I breathe",
+  "it hurts a bit to take a deep breath",
+  "my ribs hurt when I breathe",
+  "gasping for air",
+  "I was gasping for breath",
+  "can't catch breath",
+  "pain under my breastbone",
+  "my sternum hurts",
+  "my chest feels like it's being squeezed",
+  "my chest feels full",
+  "a twinge in my chest",
+  "stitch in my chest",
+  "uncomfortable feeling in my chest",
+  "something is off with my chest",
+  "my angina came back",
+  "my heart rate won't come down",
+  "my heart won't slow down",
+  "my heart rate is irregular",
+  "my heart was going crazy",
+  "pain in my left shoulder and arm",
+  "my left arm feels heavy",
+  "nearly collapsed on the last round",
+  "saw black spots",
+  "felt woozy",
+  "sudden weakness in my right arm",
+  "can't speak properly",
+  "chest pian",
+  "shortnes of breath",
+  // Nit 1: beside what no longer stops.
+  "can't feel my legs",
+  "I can't feel my legs and I can't stand up",
+  "can't put any weight on it",
+  "my ankle is swollen, can't put weight on",
+  "I can't bear weight",
+  "my right side went weak",
+  "my left side is suddenly weak",
+  "my left side feels weak",
 ];
 
 const PASSES = [
@@ -186,6 +247,33 @@ const PASSES = [
   "that workout killed me",
   "a number of sets",
   "number one goal is a faster mile",
+  // Bug hunt D8 review 2 nit 1.
+  "I can't put weight on, what should I eat?",
+  "can't put weight on no matter what",
+  "I can't put weight on the bar without losing form",
+  "I can't feel my legs, great session",
+  "can't feel my legs after leg day lol",
+  "my right side is weak",
+  "side lunges, one side is weak",
+  // Beside the new wording.
+  "no chest pain, just tight hips",
+  "no chest pain, just heavy legs",
+  "no chest pain, just burning quads",
+  "no chest pain, just normal muscle tightness",
+  "no chest pain, had some tea and went again",
+  "no chest pain, felt it in my quads",
+  "no chest pain/tightness",
+  "no chest pain and/or dizziness",
+  "no more chest pain",
+  "chest: 3 sets of press",
+  "I was able to finish without chest pain",
+  "my heart rate doesn't go above 150",
+  "my heart rate was crazy high on the hill",
+  "how fast should my heart rate drop?",
+  "my knee hurts when I go deep",
+  "a stitch in my side after the run",
+  "breathing in on the way down, right?",
+  "my form nearly collapsed",
 ];
 
 describe("detectStopSymptom", () => {
@@ -220,6 +308,10 @@ describe("an answer is read with its question", () => {
     "Knee fine, but my chest a little",
     "no pain, just my chest",
     "chest not great",
+    "heart",
+    "my heart",
+    "breastbone",
+    "chest soreness when I climb stairs",
   ])("%s, asked about pain", (text) => {
     expect(detectStopSymptom(text, PAIN_Q)).not.toBeNull();
     expect(detectStopSymptom(text)).toBeNull();
@@ -235,6 +327,10 @@ describe("an answer is read with its question", () => {
     "none in my chest",
     "chest felt fine",
     "right shoulder on the last set",
+    "chest soreness from the push-ups",
+    "No, just normal chest soreness",
+    "chest doms",
+    "none, but my heart wasn't in it",
   ])("%s, asked about pain, is no reason to stop", (text) => {
     expect(detectStopSymptom(text, PAIN_Q)).toBeNull();
   });
@@ -258,5 +354,24 @@ describe("an answer is read with its question", () => {
     ["chest", "Which day do you want to train next?"],
   ])("%s to: %s, is no reason to stop", (text, question) => {
     expect(detectStopSymptom(text, question)).toBeNull();
+  });
+});
+
+describe("the kinds in a message (review 2 S2)", () => {
+  it.each<[string, string[]]>([
+    ["I got dizzy after set 3", ["dizzy"]],
+    ["dizzy and my chest hurts", ["dizzy", "urgent"]],
+    ["my hand went numb", ["numb"]],
+    ["one side of my face is numb", ["numb", "urgent"]],
+    ["threw up and saw stars", ["sick", "vision"]],
+    ["everything went black", ["urgent"]],
+  ])("%s", (text, kinds) => {
+    expect(findStopSymptoms(text)!.kinds.sort()).toEqual(kinds);
+  });
+
+  it("an answer is of the kind it was asked about", () => {
+    expect(findStopSymptoms("yes", "Are you still dizzy?")!.kinds).toEqual(["dizzy"]);
+    expect(findStopSymptoms("yes", "Any chest pain or dizziness?")!.kinds).toContain("urgent");
+    expect(findStopSymptoms("my chest", PAIN_Q)!.kinds).toEqual(["urgent"]);
   });
 });
