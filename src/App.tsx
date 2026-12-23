@@ -34,6 +34,7 @@ import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
 import { workoutSurfaceHidden } from "./features/safety/intakeGate";
+import { ruledOutIn } from "./features/plan/refit";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -135,6 +136,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -488,6 +491,7 @@ export function App() {
     if (!plan) return;
     leaveRunner();
     setSettingsOpen(false);
+    setAtAnswers(false);
     setPlanEditor(plan);
     setPlanWizardOpen(true);
   }, [leaveRunner, plan]);
@@ -499,6 +503,7 @@ export function App() {
     setCoachInitialPrompt(null);
     if (plan) editPlan();
     else startNewPlan();
+    setAtAnswers(true);
   }, [plan, editPlan, startNewPlan]);
 
   /**
@@ -585,6 +590,7 @@ export function App() {
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -681,6 +687,7 @@ export function App() {
           <UnfinishedCard
             unfinished={unfinished}
             live={run != null && isLive(unfinished)}
+            onHold={loggingOnly || !!ruledOutIn(plan)?.waiting.has(unfinished.run.programWorkoutId ?? "")}
             units={units}
             onResume={resumeRun}
             onDiscard={() => askDiscard()}

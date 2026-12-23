@@ -7,6 +7,7 @@ import { mergeStores } from "./data/mergeStores";
 import { __resetRepository, getRepository } from "./data/repository";
 import { simulate } from "./features/cardio/simulate";
 import { recordHealthConsent } from "./features/healthConsent";
+import type { Plan } from "./types";
 import { readUnfinished, sessionIdFor, type Unfinished } from "./features/unfinished";
 import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount } from "./testing/screen";
 
@@ -111,6 +112,24 @@ describe("a workout in progress", () => {
     expect(text()).not.toContain("Not finished");
     await reopen(10);
     expect(text()).not.toContain("Not finished");
+  });
+
+  it("says when a safety answer given since rules it out (D8 review 2)", async () => {
+    const plan = (pregnant: boolean) =>
+      ({
+        id: "p", mode: "get_fit", durationWeeks: 4, startDate: "2026-12-14", endDate: "2027-01-10", goals: [], safetyAsked: true,
+        safety: { ageBand: "18_39", pregnant, cardiacFlag: false, injuries: [], activityLevel: "moderate" },
+        liability: { acknowledged: true, acceptedAt: "2026-12-14T00:00:00Z" }, createdAt: "2026-12-14T00:00:00Z",
+      }) as Plan;
+    await (await getRepository()).savePlan(plan(false));
+    await oneSetIn();
+    await tap("Home");
+    expect(text()).toContain("Not finished");
+    expect(text()).not.toContain("does not fit your safety answers");
+    await (await getRepository()).savePlan(plan(true));
+    await reopen(10);
+    expect(text()).toContain("This does not fit your safety answers any more. Open it only to save what you did.");
+    expect(button("Resume")).toBeDefined();
   });
 
   it("asks before another workout takes its place", async () => {

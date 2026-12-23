@@ -97,7 +97,6 @@ describe("told to the coach (M3)", () => {
     await tap("Coach");
     await tell("I'm 14 weeks pregnant");
     await tap("Edit plan");
-    await tap(/^Continue|^Next/);
     expect(text()).toContain("Any injuries to work around?");
     const pregnant = [...document.querySelectorAll("label")].find((l) => /pregnant/i.test(l.textContent ?? ""))!.querySelector("input")!;
     expect(pregnant.checked).toBe(false);
