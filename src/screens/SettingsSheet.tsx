@@ -1,5 +1,5 @@
 import { NUTRITION_ENABLED } from "../features/flags";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_PROFILE, type Goals, type Plan, type Profile } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
@@ -178,15 +178,22 @@ export function SettingsSheet({
         </header>
 
         <div className="sheet-body">
-          <Field label="Units">
-            <div className="chip-row">
+          <div className="field">
+            <span>Units</span>
+            <div className="chip-row" role="group" aria-label="Units">
               {(["metric", "imperial"] as const).map((u) => (
-                <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => void setUnits(u)}>
+                <button
+                  key={u}
+                  type="button"
+                  className={`chip${units === u ? " active" : ""}`}
+                  aria-pressed={units === u}
+                  onClick={() => void setUnits(u)}
+                >
                   {u === "metric" ? "Metric (kg, cm)" : "Imperial (lb, in)"}
                 </button>
               ))}
             </div>
-          </Field>
+          </div>
           <p className="muted small">
             Your stats, goals, dates{COACH_AND_WORKOUTS_ENABLED ? ", workouts" : ""} and daily targets live in{" "}
             <strong>Edit plan</strong> on the Plan tab. Changing them there recalculates your targets.
@@ -317,15 +324,6 @@ export function SettingsSheet({
       </div>
       {policyOpen && <HealthDataPolicy onClose={() => setPolicyOpen(false)} />}
     </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
   );
 }
 

@@ -342,6 +342,7 @@ function ProposalCard({
           <button
             key={o.label}
             className={`chip${picks.includes(o.label) ? " selected" : ""}`}
+            aria-pressed={picks.includes(o.label)}
             onClick={() => onToggle(o.label)}
           >
             {o.label}

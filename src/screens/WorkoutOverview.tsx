@@ -32,7 +32,10 @@ function estimateMinutes(w: Workout): number {
     const km = w.cardioTarget?.distanceKm;
     if (km) return Math.max(5, Math.round(km * (w.kind === "bike" ? 2.5 : 6)));
     const sec = w.cardioTarget?.durationSec;
-    return sec ? Math.round(sec / 60) : 20;
+    if (sec) return Math.round(sec / 60);
+    // Intervals say how long they are; "1 mile" does not.
+    const sets = w.exercises.flatMap((e) => e.sets);
+    if (sets.length === 0 || sets.some((s) => s.durationSec == null)) return 20;
   }
   let sec = 0;
   for (const e of w.exercises) {
@@ -94,7 +97,7 @@ export function WorkoutOverview({
 
       <p className="overview-description">{description}</p>
 
-      {!cardio && workout.exercises.length > 0 && (
+      {workout.exercises.length > 0 && (
         <div className="overview-exercises">
           <div className="section-label">Exercises</div>
           <ul className="overview-ex-list">

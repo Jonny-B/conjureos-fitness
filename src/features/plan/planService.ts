@@ -134,8 +134,10 @@ export interface CommitResult {
  * the wizard's `PlanFields` already convert display→kg before we get here.
  */
 export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+  const stats = (["age", "sex", "heightCm", "weightKg"] as const).filter((k) => b[k] != null || base.given?.includes(k));
   return {
     ...base,
+    given: stats,
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: b.weightKg ?? base.weightKg,

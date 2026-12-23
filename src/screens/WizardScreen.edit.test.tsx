@@ -7,7 +7,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Plan, SafetyIntake } from "../types";
+import { DEFAULT_PROFILE, type Plan, type Profile, type SafetyIntake } from "../types";
 import type { PlanEdit } from "../features/plan/planService";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,11 +51,13 @@ afterEach(async () => {
   onModify.mockReset();
 });
 
-async function open(editPlan: Plan | null) {
+const ME: Profile = { ...DEFAULT_PROFILE, age: 34, sex: "male" };
+
+async function open(editPlan: Plan | null, profile: Profile | null = ME) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<WizardScreen editPlan={editPlan} onComplete={onComplete} onModify={onModify} />));
+  await act(async () => root.render(<WizardScreen editPlan={editPlan} profile={profile} onComplete={onComplete} onModify={onModify} />));
   if (!editPlan) await tap("I understand");
   await tap("Continue");
 }
@@ -80,12 +82,10 @@ describe("editing a plan keeps the safety answers", () => {
     expect(box("A heart condition").checked).toBe(true);
   });
 
-  it("opens with the age band of a plan when there is no profile", async () => {
-    await open({ ...TRAINING, safety: { ...SAFETY, ageBand: "60_plus" } });
-    await tap("Continue");
-    await tap("Review changes");
-    await tap("Save changes");
-    expect(onModify.mock.calls[0]![1].safety!.ageBand).toBe("60_plus");
+  it("keeps the notice of a plan for someone under 18, and asks their age", async () => {
+    await open({ ...GATED, safety: { ...SAFETY, ageBand: "under_18" } }, null);
+    expect(host.textContent).toContain("this plan has no workouts");
+    expect(button("Continue").disabled).toBe(true);
   });
 
   it("opens an old plan that holds no safety answers", async () => {

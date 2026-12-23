@@ -229,6 +229,9 @@ export type GoalDirection = "lose" | "maintain" | "gain";
 /** How much training background the user has — tunes workout difficulty. */
 export type ExperienceLevel = "beginner" | "intermediate" | "advanced";
 
+/** The stats DEFAULT_PROFILE fills in until the person gives theirs. */
+export type BodyStat = "age" | "sex" | "heightCm" | "weightKg";
+
 /**
  * The user's body + activity inputs. Used to derive recommended goals via
  * Mifflin-St Jeor; the user can always override the resulting numbers.
@@ -250,6 +253,9 @@ export interface Profile {
   goalWeightKg?: number;
   /** Display unit preference. Storage is always metric. */
   units: "metric" | "imperial";
+  /** Which body stats the person gave. A profile is stored filled in with
+   *  DEFAULT_PROFILE, so 30 or female can be nobody's (features/profile.ts). */
+  given?: BodyStat[];
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;

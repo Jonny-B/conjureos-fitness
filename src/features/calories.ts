@@ -9,9 +9,9 @@
  */
 
 import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
-import { DEFAULT_PROFILE } from "../types";
 import { isAiAvailable } from "../bridge/ai";
 import { completeUnderAgreement } from "./aiGate";
+import { isGiven } from "./profile";
 
 /**
  * How a burn figure was arrived at. Surfaced in the UI so an estimate is
@@ -45,14 +45,7 @@ export function latestWeightKg(weights: WeightEntry[], profile: Profile | null):
  * profile, filled in with DEFAULT_PROFILE.
  */
 export function isAssumedWeight(weights: WeightEntry[], profile: Profile | null): boolean {
-  if (weights.length > 0 || !profile) return false;
-  const d = DEFAULT_PROFILE;
-  return (
-    profile.weightKg === d.weightKg &&
-    profile.heightCm === d.heightCm &&
-    profile.age === d.age &&
-    profile.sex === d.sex
-  );
+  return weights.length === 0 && !!profile && !isGiven(profile, "weightKg");
 }
 
 /** A coarse MET value for the workout kind (and pace, for a run). */

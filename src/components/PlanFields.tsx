@@ -29,20 +29,30 @@ const DIRECTION_LABELS: Record<GoalDirection, string> = {
 };
 
 /** Metric/imperial switch. Changes DISPLAY only — storage stays metric. */
-export function UnitsToggle({
+export function UnitsField({
   units,
   onChange,
 }: {
   units: Profile["units"];
   onChange: (u: Profile["units"]) => void;
 }) {
+  // Not a <label>: one around two buttons names each of them "Units".
   return (
-    <div className="chip-row units-toggle">
-      {(["metric", "imperial"] as const).map((u) => (
-        <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => onChange(u)}>
-          {u === "metric" ? "Metric" : "Imperial"}
-        </button>
-      ))}
+    <div className="field">
+      <span>Units</span>
+      <div className="chip-row units-toggle" role="group" aria-label="Units">
+        {(["metric", "imperial"] as const).map((u) => (
+          <button
+            key={u}
+            type="button"
+            className={`chip${units === u ? " active" : ""}`}
+            aria-pressed={units === u}
+            onClick={() => onChange(u)}
+          >
+            {u === "metric" ? "Metric" : "Imperial"}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -66,10 +76,7 @@ export function BodyStatsFields({
 }) {
   return (
     <div className="body-stats">
-      <label className="field">
-        <span>Units</span>
-        <UnitsToggle units={units} onChange={onUnits} />
-      </label>
+      <UnitsField units={units} onChange={onUnits} />
       <div className="body-stats-row">
         <HeightField units={units} heightCm={heightCm} onChange={onHeightCm} />
         <label className="field">
@@ -104,10 +111,7 @@ export function WeightOnlyField({
 }) {
   return (
     <div className="body-stats">
-      <label className="field">
-        <span>Units</span>
-        <UnitsToggle units={units} onChange={onUnits} />
-      </label>
+      <UnitsField units={units} onChange={onUnits} />
       <label className="field">
         <span>Weight ({weightUnit(units)}) — optional</span>
         <NumberField
@@ -298,12 +302,26 @@ export function AgeField({ age, onChange }: { age: number | undefined; onChange:
   );
 }
 
-/** Biological-sex picker for the BMR estimate, including "prefer not to say". */
-export function SexField({ sex, onChange }: { sex: Sex; onChange: (s: Sex) => void }) {
+/** Biological-sex picker for the BMR estimate, including "prefer not to say".
+ *  Nothing is chosen until the person chooses it. */
+export function SexField({
+  sex,
+  onChange,
+  optional = false,
+}: {
+  sex: Sex | undefined;
+  onChange: (s: Sex) => void;
+  optional?: boolean;
+}) {
   return (
     <label className="field">
-      <span>Sex</span>
-      <select className="select" value={sex} onChange={(e) => onChange(e.target.value as Sex)}>
+      <span>Sex{optional ? " (optional)" : ""}</span>
+      <select className="select" value={sex ?? ""} onChange={(e) => onChange(e.target.value as Sex)}>
+        {sex == null && (
+          <option value="" disabled>
+            Choose
+          </option>
+        )}
         {(Object.keys(SEX_LABELS) as Sex[]).map((s) => (
           <option key={s} value={s}>
             {SEX_LABELS[s]}

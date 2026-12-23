@@ -60,11 +60,12 @@ export function CoachCheckinForm({
           {q.kind === "scale" ? (
             <div className="checkin-scale">
               <span className="checkin-scale-label">{q.low}</span>
-              <div className="chip-row">
+              <div className="chip-row" role="group" aria-label={q.text}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
                     key={n}
                     className={`chip${scales[q.id] === n ? " active" : ""}`}
+                    aria-pressed={scales[q.id] === n}
                     onClick={() => setScales((prev) => ({ ...prev, [q.id]: n }))}
                   >
                     {n}
