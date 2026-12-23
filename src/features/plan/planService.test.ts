@@ -243,7 +243,7 @@ describe("applyCoachPlanChange", () => {
     const fit: Plan = { ...plan, mode: "get_fit" };
     await (await getRepository()).savePlan(fit);
     const none = await applyCoachPlanChange(fit, cogProfile, goals, { summary: "", dailyCalories: 1800 });
-    expect(none).toEqual({ plan: null, notDone: ["Your plan has no calorie target."] });
+    expect(none).toEqual({ plan: null, done: [], notDone: ["Your plan has no calorie target."] });
   });
 
   it("works on the profile as it is now, not as the chat opened with it", async () => {

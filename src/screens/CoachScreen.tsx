@@ -7,6 +7,7 @@ import { isAiNotAgreed } from "../features/aiGate";
 import { healthConsentGeneration, stillCollecting } from "../features/healthConsent";
 import type { CoachChatItem, CoachProposal } from "../features/coach/model";
 import {
+  DECLINED,
   MAX_PROPOSAL_ROUNDS,
   coachTurnInFlight,
   editCoachHistory,
@@ -130,6 +131,7 @@ export function CoachScreen({
         await editCoachHistory((items) => [...(answering ? markAnswered(items) : items), question]);
       const outcome = await coachChat(toChatMessages(withUser), await buildCoachContext(), {
         answering,
+        declined: answering && withUser[withUser.length - 1]?.content === DECLINED,
         canPropose: roundRef.current < MAX_PROPOSAL_ROUNDS,
       });
       if (!stillCollecting(collecting)) return await unkeep();
@@ -210,7 +212,7 @@ export function CoachScreen({
   const declineProposal = () => {
     if (messages == null || busy) return;
     setStopped(null);
-    void ask("Leave my plan as it is for now.", messages, true);
+    void ask(DECLINED, messages, true);
   };
 
   if (messages == null) {

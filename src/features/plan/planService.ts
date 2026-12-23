@@ -41,6 +41,7 @@ import {
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
 import { modeTracksFood } from "./model";
 import { refitPlan, ruledOutIn } from "./refit";
+import { planChanges, programChanges } from "./whatChanged";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
@@ -527,11 +528,15 @@ const weeksBetweenIso = (start: string, end: string): number => {
 };
 
 /** What became of a change the coach was told to make: the plan as saved, or
- *  null when nothing changed, and what could not be done, in plain words. */
+ *  null when nothing changed, and what was and was not done, in plain words. */
 export interface CoachChangeResult {
   plan: Plan | null;
+  /** Each thing that changed (plan/whatChanged.ts). */
+  done: string[];
   notDone: string[];
 }
+
+const nothingDone = (...notDone: string[]): CoachChangeResult => ({ plan: null, done: [], notDone });
 
 const PLAN_GONE = "That plan is no longer the one you are on.";
 
@@ -547,10 +552,10 @@ export async function applyCoachPlanChange(
   goals: Goals,
   change: CoachPlanChange,
 ): Promise<CoachChangeResult> {
-  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
+  if (!seen) return nothingDone("You have no plan yet.");
   const repo = await getRepository();
   const plan = await storedPlan(seen);
-  if (plan?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  if (plan?.id !== seen.id) return nothingDone(PLAN_GONE);
   const profile = (await repo.getProfile().catch(() => null)) ?? seenProfile;
   let nextProfile = profile;
   const patch: PlanPatch = {};
@@ -589,9 +594,10 @@ export async function applyCoachPlanChange(
     }
   }
 
-  if (Object.keys(patch).length === 0 && nextProfile === profile) return { plan: null, notDone };
+  if (Object.keys(patch).length === 0 && nextProfile === profile) return nothingDone(...notDone);
   const { plan: next } = await updatePlan(plan, patch, { currentGoals: goals });
-  return { plan: next, notDone };
+  const done = planChanges({ plan, profile }, { plan: next, profile: nextProfile });
+  return { plan: next, done, notDone };
 }
 
 /**
@@ -600,14 +606,17 @@ export async function applyCoachPlanChange(
  * Workouts or targets changed since then are left alone.
  */
 export async function applyCoachAdjustment(seen: Plan | null, adj: PlanAdjustment): Promise<CoachChangeResult> {
-  if (!seen) return { plan: null, notDone: ["You have no plan yet."] };
+  if (!seen) return nothingDone("You have no plan yet.");
   const current = await storedPlan(seen);
-  if (current?.id !== seen.id) return { plan: null, notDone: [PLAN_GONE] };
+  if (current?.id !== seen.id) return nothingDone(PLAN_GONE);
   if (seen.program && current.program && !sameWork(seen.program, current.program)) {
-    return { plan: null, notDone: ["Your workouts changed while this was being worked out, so they were left as they are."] };
+    return nothingDone("Your workouts changed while this was being worked out, so they were left as they are.");
   }
   const { program, notDone } = adjustPlan(current, adj);
-  return { plan: program ? await saveProgram(current, program) : null, notDone };
+  if (!program || !current.program) return nothingDone(...notDone);
+  const profile = await (await getRepository()).getProfile().catch(() => null);
+  const done = programChanges(current.program, program, profile?.units ?? "metric");
+  return { plan: await saveProgram(current, program), done, notDone };
 }
 
 /** One manually-entered benchmark result: the Benchmark id + the value in the

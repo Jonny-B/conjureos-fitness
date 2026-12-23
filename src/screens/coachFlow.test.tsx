@@ -376,6 +376,25 @@ describe("an AI error (F29)", () => {
   });
 });
 
+it("Leave it as is leaves it, whatever the answer holds, also when asked again", async () => {
+  const onPlanChange = vi.fn();
+  files["coach-chat.json"] = JSON.stringify([
+    { role: "user", content: "my legs are dead" },
+    { role: "assistant", content: "**Easier?**", proposal: { question: "Ease off?", type: "single", options: [{ label: "Yes" }] } },
+  ]);
+  complete.mockRejectedValueOnce(new Error("offline"));
+  await openCoach(onPlanChange);
+  expect(container.textContent).toContain("Easier?");
+  expect(container.textContent).not.toContain("**");
+  await tap("Leave it as is");
+  complete.mockResolvedValueOnce(`Done, lighter squats. ${ADJUST}`);
+  await tap("Try again");
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(plans).toEqual([]);
+  expect(onPlanChange).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Your plan stays as it is.");
+});
+
 describe("a check-in that calls for a change (F11)", () => {
   async function checkin(onPlanChange: (p: Plan) => void) {
     complete.mockImplementation(async (req: { system: string }) =>
@@ -399,6 +418,7 @@ describe("a check-in that calls for a change (F11)", () => {
     const onPlanChange = vi.fn();
     await checkin(onPlanChange);
     expect(container.textContent).toMatch(/Lighter squats/);
+    expect(container.textContent).toMatch(/Squat: 10 to 8 reps/);
     expect(container.textContent).not.toMatch(/Plan updated/);
     expect(plans).toEqual([]);
 

@@ -3466,6 +3466,7 @@ input[type="date"].text-input {
   justify-content: space-between;
   gap: 8px;
 }
+.coach-proposal-actions .link-btn { min-height: 44px; padding: 6px 10px; margin-left: -10px; }
 .coach-input-row {
   display: flex;
   gap: 8px;

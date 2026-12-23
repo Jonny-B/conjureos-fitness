@@ -24,7 +24,8 @@ import {
   updatePlan,
   type ManualBenchmarkEntry,
 } from "../features/plan/planService";
-import { fmtClock, fmtLift, fmtWeight, kmToMi, liftToKg, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { formatBenchmarkValue } from "../features/plan/display";
+import { fmtWeight, liftToKg, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
 import { RuledOutCard } from "../components/RuledOutCard";
@@ -702,14 +703,6 @@ function BenchmarkCard({ benchmark: b, units }: { benchmark: Benchmark; units: P
   );
 }
 
-/** Format a benchmark value with its unit; weight/distance respect display units. */
-function formatBenchmarkValue(v: number, b: Benchmark, units: Profile["units"]): string {
-  if (b.metric === "durationSec") return v >= 60 ? fmtClock(v) : `${Math.round(v)}s`;
-  if (b.metric === "weightKg") return fmtLift(v, units);
-  if (b.metric === "distanceKm" && units === "imperial") return `${kmToMi(v).toFixed(2)} mi`;
-  return `${Math.round(v * 10) / 10} ${b.unit}`;
-}
-
 /**
  * Weekly movement goal: how many days this week the user recorded any exercise,
  * against their plan's target. Read-only — nothing is prescribed; it just
@@ -862,7 +855,7 @@ const STARTERS = [
   "How am I doing this week?",
   "What should I focus on tomorrow?",
   "This plan feels too hard",
-  "What should I eat before a workout?",
+  ...(NUTRITION_ENABLED ? ["What should I eat before a workout?"] : []),
 ];
 
 export function CoachLauncher({ onAsk }: { onAsk: (question: string) => void }) {

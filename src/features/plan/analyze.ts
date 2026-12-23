@@ -131,7 +131,7 @@ export function parseAdjustment(raw: string): PlanAdjustment | null {
   }
   const delta = num(o.benchmarkTargetDelta);
   return {
-    summary: typeof o.summary === "string" ? o.summary.trim().slice(0, 200) : "Adjusted your plan",
+    summary: (typeof o.summary === "string" && o.summary.trim().slice(0, 200)) || "Adjusted your plan",
     changes,
     ...(o.deload === true ? { deload: true } : {}),
     ...(delta != null && delta !== 0 ? { benchmarkTargetDelta: delta } : {}),
