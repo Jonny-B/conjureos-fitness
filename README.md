@@ -56,7 +56,8 @@ The app opens on **Home** and has four tabs: Home, Plan, Coach and Workouts.
   the days-per-week goal.
 - **Coach** — free-form chat, a check-in after a workout, and an evening "how
   did your day go?" banner (no notifications). It remembers what you tell it and
-  can make small, validated changes to the plan. It lives in this tab only; it
+  can make small, validated changes to the plan; one a check-in suggests waits
+  for your yes. It lives in this tab only; it
   is not in ConjureOS Chat.
 - **Workouts** — five built-in workouts (Full-Body Express, Core Finisher,
   Dumbbell Upper, Morning Run, Bike Ride) with a guided player (timed sets, rep

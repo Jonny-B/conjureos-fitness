@@ -357,7 +357,7 @@ function ResetRow({
         <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
         <div className="muted small">{desc}</div>
         {state === "failed" && (
-          <div className="small danger-text" role="alert">
+          <div className="small reset-failed" role="alert">
             {danger ? "Some of this could not be cleared." : "This could not be cleared."} Try again.
           </div>
         )}
