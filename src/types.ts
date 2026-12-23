@@ -242,6 +242,9 @@ export interface Profile {
   /** Current weight in kilograms (the goal calc input; weight history is
    *  tracked separately in WeightEntry). */
   weightKg: number;
+  /** True while the weight and height are DEFAULT_PROFILE's and not the
+   *  person's own. Absent on profiles saved before this was kept. */
+  placeholderStats?: boolean;
   activityLevel: ActivityLevel;
   direction: GoalDirection;
   /** Training background — tunes generated workout difficulty. */
@@ -315,6 +318,10 @@ export const DEFAULT_PROFILE: Profile = {
   direction: "maintain",
   units: "metric",
 };
+
+/** The safety check answers go with their plan. Conjure Health keeps them, and
+ *  data/mergeStores.ts is the same file there. */
+export const SAFETY_OUTLIVES_PLAN = false;
 
 // ── Weight (scaffolded slice) ────────────────────────────────────────
 
