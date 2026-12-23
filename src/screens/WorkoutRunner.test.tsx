@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRepository } from "../data/repository";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
-import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount } from "../testing/screen";
+import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount, until } from "../testing/screen";
 import type { Exercise, Plan, Workout, WorkoutSession } from "../types";
 import { WorkoutRunner } from "./WorkoutRunner";
 
@@ -53,7 +53,7 @@ describe("recording a set", () => {
     await tap("Finish");
     expect(text()).toContain("10 × 17.5 kg");
     expect(text()).toContain("10 × 62.5 kg");
-    expect(text()).toContain("Dumbbell Press: 62.5 kg");
+    await until(() => expect(text()).toContain("Dumbbell Press: 62.5 kg"));
   });
 
   it("starts each set from its own numbers, not the text left in the field", async () => {
@@ -101,7 +101,7 @@ describe("in pounds (bug hunt D8 F15)", () => {
     await unmount();
     await show({ ...PRESS, exercises: [{ ...PRESS.exercises[0]!, sets: [PRESS.exercises[0]!.sets[0]!] }] }, { units: "imperial" });
     await tap("Start workout");
-    expect(text()).toContain("Last time: 10 × 44 lb");
+    await until(() => expect(text()).toContain("Last time: 10 × 44 lb"));
     expect(text()).toContain("Try 49 lb");
   });
 });
@@ -182,7 +182,7 @@ describe("what a timed set saves (bug hunt D8 F7)", () => {
       expect(text()).toContain(clock);
       await tap("Finish");
       expect(document.querySelector(".summary-set")!.textContent).toBe(clock);
-      expect(text().includes(`New PR, 1-mile run: ${clock}`)).toBe(record);
+      await until(() => expect(text().includes(`New PR, 1-mile run: ${clock}`)).toBe(record));
       await tap("Continue");
       await tap("Skip");
       const [s] = await (await getRepository()).listWorkoutSessions(1);
