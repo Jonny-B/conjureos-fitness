@@ -712,8 +712,9 @@ export interface CardioActual {
   source: "gps" | "steps" | "manual";
   /** Per-km split times, seconds. */
   splits?: number[];
-  /** Raw GPS breadcrumb when tracked (t = epoch ms). */
-  track?: { lat: number; lon: number; t: number; accuracy?: number }[];
+  /** The points the distance was measured at (t = epoch ms). `gap` marks the
+   *  first one after a stretch that was not recorded. */
+  track?: { lat: number; lon: number; t: number; accuracy?: number; gap?: true }[];
 }
 
 /**

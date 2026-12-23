@@ -18,6 +18,7 @@ export function CardioPlayer({ workout, units, onFinish, onCancel }: Props) {
   const { available, state, start, pause, resume, stop } = useGpsTracker();
   const [manual, setManual] = useState(!available);
   const [started, setStarted] = useState(false);
+  const splits = units === "imperial" ? state.mileSplits : state.splits;
   const distDisplay = units === "imperial" ? kmToMi(state.distanceKm) : state.distanceKm;
 
   if (manual) {
@@ -73,11 +74,11 @@ export function CardioPlayer({ workout, units, onFinish, onCancel }: Props) {
         {started && !state.gps && !state.gpsError && <div className="muted small">Waiting for GPS…</div>}
       </div>
 
-      {state.splits.length > 0 && (
+      {splits.length > 0 && (
         <div className="cardio-splits">
-          {state.splits.map((s, i) => (
+          {splits.map((s, i) => (
             <span key={i} className="split-chip">
-              {distanceUnit(units)} {i + 1} · {fmtPace(s, units)}
+              {distanceUnit(units)} {i + 1} · {fmtClock(s)}
             </span>
           ))}
         </div>
