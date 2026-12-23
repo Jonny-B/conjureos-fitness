@@ -10,7 +10,7 @@
 import type { Benchmark, Exercise, Plan, PlanGoal, ProgramWorkout, SafetyIntake, Workout, WorkoutProgram } from "../../types";
 import { newId } from "../../data/id";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
-import { isExerciseExcluded, isRunExcluded } from "../safety/injuryExclusions";
+import { isExerciseExcluded, isNoteExcluded, isRunExcluded } from "../safety/injuryExclusions";
 import { workoutSurfaceHidden } from "../safety/intakeGate";
 import { currentGroup } from "./groups";
 
@@ -145,7 +145,7 @@ function refitProgram(
     const said: string[] = [];
     const exercises = w.exercises.flatMap((e): Exercise[] => {
       if (!isExerciseExcluded(e.name, injuries)) {
-        if (!e.notes || !isExerciseExcluded(`${e.name} ${e.notes}`, injuries)) return [e];
+        if (!e.notes || !isNoteExcluded(e.notes, injuries)) return [e];
         const { notes: _drop, ...rest } = e;
         said.push(`the note on ${e.name} is taken off`);
         return [rest];
@@ -164,7 +164,7 @@ function refitProgram(
       said.push(`${m.name} instead of ${e.name}`);
       return [exerciseOf(m, e)];
     });
-    if (said.length && [w.summary, w.description].some((text) => text && isExerciseExcluded(text, injuries)))
+    if (said.length && [w.summary, w.description].some((text) => text && isNoteExcluded(text, injuries)))
       said.push("its description is taken off");
     if (said.length) say(`${w.name}: ${said.join(", ")}.`);
     return exercises;
@@ -185,7 +185,7 @@ function refitProgram(
     if (exercises.every((e, i) => e === w.exercises[i]) && exercises.length === w.exercises.length) return w;
     const next = { ...w, exercises };
     for (const text of ["summary", "description"] as const)
-      if (next[text] && isExerciseExcluded(next[text], injuries)) delete next[text];
+      if (next[text] && isNoteExcluded(next[text], injuries)) delete next[text];
     return next;
   };
 
