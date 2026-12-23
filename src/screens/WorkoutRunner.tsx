@@ -29,7 +29,7 @@ import {
   type Stage,
   type Unfinished,
 } from "../features/unfinished";
-import { lowerIsBetter, timedTests } from "../features/plan/program";
+import { fasterWins, timedTests } from "../features/plan/program";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
 import { recordSessionAndAdapt } from "../features/plan/planService";
 import { lastSetFor } from "../features/workoutHistory";
@@ -152,9 +152,10 @@ export function WorkoutRunner({
     [plan, onPlanChange, programWorkoutId],
   );
 
+  const tests = benchmarkIds ?? (benchmarkId ? [benchmarkId] : []);
   const begin = () => {
     startedAtRef.current = Date.now();
-    timedRef.current = timedTests(plan?.program, benchmarkIds ?? (benchmarkId ? [benchmarkId] : []));
+    timedRef.current = timedTests(plan?.program, tests);
     setView(isCardio(workout) ? { screen: "cardio" } : { screen: "player" });
   };
 
@@ -198,9 +199,8 @@ export function WorkoutRunner({
         workout={workout}
         byExercise={byExercise}
         units={units}
-        faster={(plan?.program?.benchmarks ?? [])
-          .filter((b) => b.metric === "durationSec" && lowerIsBetter(b))
-          .map((b) => b.exerciseKey)}
+        faster={fasterWins(plan?.program)}
+        benchmarkIds={tests}
         onChange={(sets) => setView({ ...view, byExercise: sets })}
         onContinue={() => {
           const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec, endedAt);

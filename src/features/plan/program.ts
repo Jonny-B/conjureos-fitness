@@ -156,6 +156,10 @@ export function lowerIsBetter(b: Pick<Benchmark, "name" | "metric" | "lowerIsBet
   return b.lowerIsBetter === true;
 }
 
+/** The exercises (by key) whose shortest time is the record. */
+export const fasterWins = (program: WorkoutProgram | null | undefined): string[] =>
+  (program?.benchmarks ?? []).filter((b) => b.metric === "durationSec" && lowerIsBetter(b)).map((b) => b.exerciseKey);
+
 /** The display unit implied by a benchmark's metric — "reps", "kg", "sec",
  *  "km" — used when the model didn't supply one. */
 export function defaultUnit(metric: BenchmarkMetric): string {

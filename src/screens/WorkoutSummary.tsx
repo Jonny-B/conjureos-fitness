@@ -13,6 +13,8 @@ interface Props {
   units: Profile["units"];
   /** Exercises (by key) where the shortest time is the record. */
   faster: string[];
+  /** The benchmarks it measured, when it was a test. */
+  benchmarkIds: string[];
   /** A set was corrected or taken out. */
   onChange: (byExercise: ExerciseActual[]) => void;
   /** Advance to the calorie-burn estimate step (the terminal save happens there). */
@@ -25,7 +27,7 @@ interface Props {
  * exercise breakdown. Loads prior sessions itself so PRs compare against
  * history that excludes this (not-yet-saved) session.
  */
-export function WorkoutSummary({ workout, byExercise, units, faster, onChange, onContinue, onDiscard }: Props) {
+export function WorkoutSummary({ workout, byExercise, units, faster, benchmarkIds, onChange, onContinue, onDiscard }: Props) {
   const [prior, setPrior] = useState<WorkoutSession[] | null>(null);
   const [asking, setAsking] = useState(false);
   const [fixing, setFixing] = useState<{ ex: number; set: number } | null>(null);
@@ -42,7 +44,7 @@ export function WorkoutSummary({ workout, byExercise, units, faster, onChange, o
   }, []);
 
   const stats = summarize(byExercise);
-  const prs = prior ? detectPRs(byExercise, prior, faster) : [];
+  const prs = prior ? detectPRs({ byExercise, benchmarkIds }, prior, faster) : [];
   const fixed = fixing && byExercise[fixing.ex]?.sets[fixing.set];
   const change = (next: SetActual | null) => {
     if (!fixing) return;

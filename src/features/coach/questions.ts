@@ -58,7 +58,7 @@ export interface WorkoutStats {
  * question bank filters on: effort, grinding, PRs, volume. Pure — takes
  * history explicitly rather than reading it, so it's directly testable.
  */
-export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[]): WorkoutStats {
+export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[], faster: readonly string[]): WorkoutStats {
   const sets = (session.byExercise ?? []).flatMap((e) => e.sets);
   const rpes = sets.map((s) => s.rpe).filter((v): v is number => v != null);
   const slowSets = sets.filter((s) => {
@@ -69,7 +69,7 @@ export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[
     cardio: Boolean(session.cardio),
     avgRpe: rpes.length ? rpes.reduce((a, b) => a + b, 0) / rpes.length : null,
     slowSets,
-    prCount: session.byExercise ? detectPRs(session.byExercise, prior).length : 0,
+    prCount: detectPRs(session, prior, faster).length,
     totalSets: sets.length,
   };
 }
@@ -160,8 +160,10 @@ async function pick(
 export async function workoutQuestions(
   session: WorkoutSession,
   prior: WorkoutSession[],
+  /** Exercises (by key) where the shortest time is the record. */
+  faster: readonly string[],
 ): Promise<CoachQuestion[]> {
-  const s = workoutStatsFrom(session, prior);
+  const s = workoutStatsFrom(session, prior, faster);
   const statsLine = s.cardio
     ? `Just finished a cardio session (${session.cardio!.distanceKm.toFixed(2)} km in ${Math.round(session.cardio!.durationSec / 60)} min).`
     : `Just finished a strength session: ${s.totalSets} sets, avg RPE ${s.avgRpe?.toFixed(1) ?? "unrecorded"}, ${s.slowSets} slow sets, ${s.prCount} new PR(s).`;
