@@ -20,7 +20,7 @@
  * agreement to old wording is not agreement to new wording.
  */
 
-import { readJson, writeJsonOrThrow } from "../bridge/vfs";
+import { readJson, vfs, writeJsonOrThrow } from "../bridge/vfs";
 import { withdrawChatAgreement, withdrawStaleChatAgreement } from "./chatConsent";
 
 export const HEALTH_CONSENT_VERSION = 2;
@@ -128,10 +128,11 @@ async function readAgreement(): Promise<boolean> {
 /** The current agreement in the file, or undefined. Reads it and changes nothing. */
 async function readStored(): Promise<HealthConsent | undefined> {
   const stored = await readJson<HealthConsent | null>(PATH, null).catch(() => null);
-  return !!stored && stored.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string"
-    ? stored
-    : undefined;
+  return isCurrent(stored) ? stored : undefined;
 }
+
+const isCurrent = (stored: HealthConsent | null | undefined): stored is HealthConsent =>
+  !!stored && stored.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string";
 
 /**
  * For the AI gate (features/aiGate.ts): when the agreement it was given, as
@@ -155,6 +156,31 @@ export async function healthAgreementOnFile(): Promise<string | undefined> {
   return stored?.acceptedAt;
 }
 
+let onAgreed = (): void => {};
+
+/**
+ * For the store (data/mockRepository.ts): whether it may be sent to the account
+ * and take in what other devices sent. The file is read each time, so a
+ * withdrawal on another device stops this one as soon as it arrives. A file
+ * that cannot be read ends no agreement and gives none: it is asked again at the
+ * next look.
+ */
+export const storeAgreement = {
+  async holds(): Promise<boolean> {
+    if (session === "withdrawn") return false;
+    const stored = await vfs.read(PATH).then(
+      (text) => JSON.parse(text) as HealthConsent | null,
+      () => undefined,
+    ).catch(() => undefined);
+    // Asked again: the person can decide while the file is read.
+    const now = session as SessionConsent;
+    return now === "granted" ? stored !== null : now !== "withdrawn" && isCurrent(stored);
+  },
+  onGiven(fn: () => void): void {
+    onAgreed = fn;
+  },
+};
+
 /**
  * Record an agreement. Returns false when it could not be written; the caller
  * still lets the person in for this session (they did agree), and the gate
@@ -174,6 +200,7 @@ export async function recordHealthConsent(): Promise<boolean> {
   if (mine !== decisions) return false;
   try {
     await writeJsonOrThrow(PATH, { acceptedAt: new Date().toISOString(), version: HEALTH_CONSENT_VERSION });
+    onAgreed();
     // ConjureOS hears nothing: what it is told follows the Chat file, and
     // agreeing to keep health data does not agree Chat (chatConsent.ts).
     return true;
