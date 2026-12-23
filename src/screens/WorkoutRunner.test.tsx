@@ -192,6 +192,80 @@ describe("what a timed set saves (bug hunt D8 F7)", () => {
   });
 });
 
+const MILE = circuit(["1-mile run", [timed(600)]]);
+const MILE_PLAN = {
+  id: "p",
+  program: {
+    benchmarks: [
+      { id: "b1", name: "1-mile run", exerciseKey: normalizeExerciseKey("1-mile run"), metric: "durationSec", target: 480, unit: "sec", lowerIsBetter: true, baseline: null, history: [] },
+    ],
+  },
+} as unknown as Plan;
+const MILE_TEST = { plan: MILE_PLAN, isBenchmark: true, benchmarkId: "b1", benchmarkIds: ["b1"] };
+const summarySets = () => [...document.querySelectorAll(".summary-set")].map((x) => x.textContent);
+
+describe("a timed effort that has run is not thrown away (bug hunt D8 M2)", () => {
+  it("is kept by Hold to finish", async () => {
+    useClock();
+    const onExit = vi.fn();
+    await show(MILE, { ...MILE_TEST, onExit });
+    await tap("Start workout");
+    await tap(/^Start$/);
+    await pass(500);
+    await hold();
+    expect(onExit).not.toHaveBeenCalled();
+    expect(summarySets()).toEqual(["8:20"]);
+  });
+
+  it("is kept by Hold to finish on a countdown too", async () => {
+    useClock();
+    await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 0 }]], ["Plank", [timed(60)]]));
+    await tap("Start workout");
+    await tap("Done set");
+    await pass(50);
+    await hold();
+    expect(summarySets()).toEqual(["15 reps", "50s"]);
+  });
+
+  it("is asked about by Skip and by Reset, and the stopwatch goes on meanwhile", async () => {
+    useClock();
+    const onExit = vi.fn();
+    await show(MILE, { ...MILE_TEST, onExit });
+    await tap("Start workout");
+    await tap(/^Start$/);
+    await pass(500);
+    await tap("Reset");
+    await pass(10);
+    expect(text()).toContain("8:30 on the stopwatch will not be saved.");
+    await tap("Keep going");
+    await tap("Skip");
+    await pass(10);
+    await tap("Keep going");
+    expect(text()).toContain("8:40");
+    await tap("Reset");
+    expect(text()).toContain("8:40 on the stopwatch");
+    await act(async () => void document.querySelector<HTMLButtonElement>(".btn.danger")!.click());
+    expect(document.querySelector(".timer")!.textContent).toBe("0:00");
+    await tap(/^Start$/);
+    await pass(5);
+    await tap("Skip");
+    await tap("Skip it");
+    expect(onExit).toHaveBeenCalled();
+  });
+
+  it("says before finishing that what was typed for the set on screen is not saved yet", async () => {
+    await show(PRESS);
+    await tap("Start workout");
+    await tap("Done set");
+    await tap(/^Pause/);
+    expect(text()).not.toContain("saved when you tap Done set");
+    await tap("Resume");
+    await typeIn(field("Reps"), "8", true);
+    await tap(/^Pause/);
+    expect(text()).toContain("The set you are on is saved when you tap Done set");
+  });
+});
+
 describe("the clock (bug hunt D8 F19)", () => {
   it("leaves a pause out of the time, and catches a rest up after sleep", async () => {
     useClock();

@@ -269,6 +269,8 @@ function StrengthPlayer({
   // deliberate hold-to-finish (so a stray tap can't end the workout).
   const [paused, setPaused] = useState(false);
   const [asking, setAsking] = useState(false);
+  // What would throw away the time on a running stopwatch, while it asks.
+  const [losing, setLosing] = useState<"skip" | "reset" | null>(null);
   // The Pause beside a countdown.
   const [held, setHeld] = useState(false);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -287,9 +289,13 @@ function StrengthPlayer({
   }, []);
 
   const finish = () => {
-    const by = setsDone(playerRef.current, steps);
+    const now = Date.now();
+    let end = playerRef.current;
+    // A timed effort that has run is kept. A rep set waits for its Done.
+    if (steps[end.index]?.kind === "work" && !isRepStep(steps[end.index])) end = doneStep(end, steps, {}, now);
+    const by = setsDone(end, steps);
     if (by.length === 0) onCancel();
-    else onFinish(by, Math.round(clockMs(playerRef.current, Date.now()) / 1000));
+    else onFinish(by, Math.round(clockMs(end, now) / 1000));
   };
   const put = (next: PlayerState) => {
     playerRef.current = next;
@@ -362,7 +368,7 @@ function StrengthPlayer({
     </button>
   );
   const skipButton = (
-    <button className="btn" onClick={skip}>
+    <button className="btn" onClick={() => (watching ? setLosing("skip") : skip())}>
       Skip
     </button>
   );
@@ -391,6 +397,9 @@ function StrengthPlayer({
             <button className="btn primary block" onClick={() => setPaused(false)}>
               Resume
             </button>
+            {isRepStep(step) && Object.keys(player.entry).length > 0 && (
+              <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
+            )}
             <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
             <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
               Discard workout
@@ -406,6 +415,20 @@ function StrengthPlayer({
           lose="Discard workout"
           onKeep={() => setAsking(false)}
           onLose={onCancel}
+        />
+      )}
+      {losing && (
+        <AskFirst
+          title={losing === "skip" ? "Skip this one?" : "Reset the stopwatch?"}
+          body={`${fmtClock(Math.floor(spent))} on the stopwatch will not be saved.`}
+          keep="Keep going"
+          lose={losing === "skip" ? "Skip it" : "Reset"}
+          onKeep={() => setLosing(null)}
+          onLose={() => {
+            setLosing(null);
+            if (losing === "skip") skip();
+            else put(resetStopwatch(playerRef.current));
+          }}
         />
       )}
 
@@ -474,7 +497,7 @@ function StrengthPlayer({
           </>
         ) : (
           <>
-            <button className="btn" onClick={() => put(resetStopwatch(player))}>
+            <button className="btn" onClick={() => setLosing("reset")}>
               Reset
             </button>
             {skipButton}
