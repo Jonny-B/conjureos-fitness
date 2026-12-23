@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { WorkoutSession } from "../../types";
-import { parseProgram, recordBenchmarkResult } from "./program";
+import type { Benchmark, WorkoutSession } from "../../types";
+import { benchmarkProgress, lowerIsBetter, parseProgram, recordBenchmarkResult } from "./program";
 import { fallbackProgram } from "./fallbackTemplates";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
 
@@ -114,5 +114,57 @@ describe("fallbackProgram — scaled to experience", () => {
     const prog = fallbackProgram("both", [], "beginner")!;
     expect(prog.workouts[0]!.workout.name).toBe("Bodyweight Starter");
     expect(prog.benchmarks[0]!.name).toBe("Sit-to-Stand");
+  });
+});
+
+/** Bug hunt D8 F14. */
+describe("which way a benchmark improves", () => {
+  const parse = (b: Record<string, unknown>) =>
+    parseProgram({
+      workouts: [{ name: "A", exercises: [{ name: "Squat", sets: [{ reps: 12, restSec: 45 }] }] }],
+      benchmarks: [b],
+    })!.benchmarks[0]!;
+
+  it("a longer hold is better, whatever the model said", () => {
+    expect(lowerIsBetter(parse({ exercise: "Plank", metric: "durationSec", target: 120 }))).toBe(false);
+    expect(lowerIsBetter(parse({ exercise: "Dead hang", metric: "durationSec", target: 60, lowerIsBetter: true }))).toBe(false);
+  });
+  it("a timed distance is still faster-wins, unless the model said otherwise", () => {
+    expect(lowerIsBetter(parse({ exercise: "1-mile run", metric: "durationSec", target: 480 }))).toBe(true);
+    expect(lowerIsBetter(parse({ exercise: "Threshold run", metric: "durationSec", target: 480 }))).toBe(true);
+    expect(lowerIsBetter(parse({ exercise: "Easy run", metric: "durationSec", target: 1800, lowerIsBetter: false }))).toBe(false);
+  });
+  it("reads a plank saved by an older version the right way round", () => {
+    const old = { name: "Forearm Plank", metric: "durationSec", lowerIsBetter: true } as Benchmark;
+    expect(lowerIsBetter(old)).toBe(false);
+  });
+});
+
+/** Bug hunt D8 F14. */
+describe("benchmarkProgress", () => {
+  const b = (over: Partial<Benchmark>, ...values: number[]): Benchmark => ({
+    id: "b", exerciseKey: "push-ups", name: "Push-ups", metric: "reps", unit: "reps", target: 50,
+    baseline: values[0] ?? null, history: values.map((value) => ({ value, at: T })), ...over,
+  });
+  it("shows a met target as met, however good the first result was", () => {
+    expect(benchmarkProgress(b({}, 60))).toBe(1);
+    expect(benchmarkProgress(b({}, 60, 70))).toBe(1);
+    expect(benchmarkProgress(b({}, 60, 55))).toBe(1);
+    expect(benchmarkProgress(b({}, 40, 50))).toBe(1);
+  });
+  it("is not met once a result falls back under the target", () => {
+    expect(benchmarkProgress(b({}, 60, 45))).toBeCloseTo(0.9);
+  });
+  it("still measures the way from the first result", () => {
+    expect(benchmarkProgress(b({}, 40, 45))).toBeCloseTo(0.5);
+    expect(benchmarkProgress(b({}, 40, 35))).toBe(0);
+  });
+  it("counts a faster time and a longer hold as progress", () => {
+    const run = { name: "1-mile run", metric: "durationSec", lowerIsBetter: true, target: 480 } as const;
+    expect(benchmarkProgress(b(run, 600, 540))).toBeCloseTo(0.5);
+    expect(benchmarkProgress(b(run, 470))).toBe(1);
+    const plank = { name: "Plank", metric: "durationSec", lowerIsBetter: true, target: 120 } as const;
+    expect(benchmarkProgress(b(plank, 60, 90))).toBeCloseTo(0.5);
+    expect(benchmarkProgress(b(plank, 60, 130))).toBe(1);
   });
 });

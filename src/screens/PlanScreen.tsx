@@ -4,7 +4,7 @@ import { DEFAULT_GOALS } from "../types";
 import { getRepository } from "../data/repository";
 import { todayISO } from "../features/diary";
 import { bmi } from "../features/goals";
-import { benchmarkProgress } from "../features/plan/program";
+import { benchmarkProgress, lowerIsBetter } from "../features/plan/program";
 import { modeTracksFood } from "../features/plan/model";
 import {
   currentGroup,
@@ -365,7 +365,7 @@ function ProgramSection({
               <li key={b.id}>
                 <span className="bh-name">{b.name}</span>
                 <span className="muted small">
-                  goal {b.lowerIsBetter ? "≤ " : ""}
+                  goal {lowerIsBetter(b) ? "≤ " : ""}
                   {formatBenchmarkValue(b.target, b, units)}
                 </span>
               </li>
@@ -568,8 +568,7 @@ function EvalEntrySheet({
     if (!canSave) return;
     setBusy(true);
     try {
-      const next = await recordManualBenchmarkEntry(plan, programWorkout.id, entries());
-      onSaved(next);
+      onSaved(await recordManualBenchmarkEntry(plan, programWorkout.id, entries(), onSaved));
     } finally {
       setBusy(false);
     }
@@ -648,7 +647,7 @@ function BenchmarkCard({ benchmark: b, units }: { benchmark: Benchmark; units: P
       <div className="progress-row-head">
         <span className="progress-name">{b.name}</span>
         <span className="progress-target muted small">
-          {b.lowerIsBetter ? "target ≤ " : "target "}
+          {lowerIsBetter(b) ? "target ≤ " : "target "}
           {fmt(b.target)}
         </span>
       </div>

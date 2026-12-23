@@ -77,11 +77,11 @@ export function WorkoutRunner({
   const [view, setView] = useState<RunnerView>({ screen: "overview" });
 
   // Persist a finished session and run the adaptive loop via the plan service
-  // (benchmark fold-in + group check-off + periodic AI adaptation), then hand
-  // the new plan back up.
+  // (benchmark fold-in + group check-off, handed up at once; then the periodic
+  // AI adaptation), then hand the new plan back up.
   const saveSession = useCallback(
     async (session: WorkoutSession) => {
-      const next = await recordSessionAndAdapt(plan, session, { programWorkoutId });
+      const next = await recordSessionAndAdapt(plan, session, { programWorkoutId, onSaved: onPlanChange });
       onPlanChange(next);
     },
     [plan, onPlanChange, programWorkoutId],

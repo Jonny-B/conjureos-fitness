@@ -553,14 +553,16 @@ export interface ProgramWorkout {
 
 /**
  * A structured workout program attached to a Plan (get_fit / both). Additive —
- * absent for eat_better / logging_only and all pre-W4 plans. `analysisCursor`
- * is the session count at the last AI adaptation pass (W5).
+ * absent for eat_better / logging_only and all pre-W4 plans.
  */
 export interface WorkoutProgram {
   workouts: ProgramWorkout[];
   benchmarks: Benchmark[];
-  /** Sessions logged when the adaptation engine last ran (W5). */
+  /** Sessions logged when the adaptation engine last ran. Written for older
+   *  versions of the app; `analyzedAt` is what counts. */
   analysisCursor?: number;
+  /** ISO timestamp of the last adaptation pass. Absent on older plans and until the first pass. */
+  analyzedAt?: string;
   /**
    * The group the user is currently working through (see ProgramWorkout.group).
    * Groups replace "weeks" — no dates, no falling behind: finish the group,

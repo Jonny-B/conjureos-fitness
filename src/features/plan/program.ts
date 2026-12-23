@@ -125,8 +125,12 @@ function parseBenchmark(raw: unknown): Benchmark | null {
     typeof o.unit === "string" && o.unit.trim()
       ? o.unit.trim().slice(0, 12)
       : defaultUnit(metric);
-  // Higher-is-better for everything except a timed effort (duration): faster wins.
-  const lowerIsBetter = o.lowerIsBetter === true || metric === "durationSec";
+  // Higher is better, except a timed effort: faster wins unless the model says not.
+  const lower = lowerIsBetter({
+    name,
+    metric,
+    lowerIsBetter: o.lowerIsBetter === true || (metric === "durationSec" && o.lowerIsBetter !== false),
+  });
   return {
     id: newId(),
     exerciseKey: normalizeExerciseKey(name),
@@ -135,9 +139,21 @@ function parseBenchmark(raw: unknown): Benchmark | null {
     baseline: null,
     target,
     unit,
-    ...(lowerIsBetter ? { lowerIsBetter: true } : {}),
+    ...(lower ? { lowerIsBetter: true } : {}),
     history: [],
   };
+}
+
+/** Efforts held for time: the longer, the better. "Hang clean" is a lift. */
+const HOLD = /\b(planks?|holds?|hollow|hangs?(?!\s+(power|clean|snatch))|wall[\s-]*sits?|l[\s-]*sits?|handstand|balance|isometric)\b/i;
+
+/**
+ * Whether a smaller number is the improvement. Read through this, never off the
+ * field: older plans have every timed hold saved as "lower is better".
+ */
+export function lowerIsBetter(b: Pick<Benchmark, "name" | "metric" | "lowerIsBetter">): boolean {
+  if (b.metric === "durationSec" && HOLD.test(b.name)) return false;
+  return b.lowerIsBetter === true;
 }
 
 /** The display unit implied by a benchmark's metric — "reps", "kg", "sec",
@@ -275,13 +291,20 @@ export function recordBenchmarkResult(
 
 /**
  * Progress toward a benchmark target as a 0..1 fraction, from baseline → target
- * using the latest measurement. Returns null until a baseline exists.
+ * using the latest measurement; 1 whenever that measurement meets the target.
+ * Returns null until a baseline exists.
  */
 export function benchmarkProgress(b: Benchmark): number | null {
   if (b.baseline == null || b.history.length === 0) return null;
   const latest = b.history[b.history.length - 1]!.value;
-  const span = b.target - b.baseline;
-  if (span === 0) return 1;
-  const frac = (latest - b.baseline) / span;
+  const lower = lowerIsBetter(b);
+  const met = (v: number) => (lower ? v <= b.target : v >= b.target);
+  if (met(latest)) return 1;
+  // Started past the target and fell back: no way left to measure from the baseline.
+  const frac = met(b.baseline)
+    ? lower
+      ? b.target / latest
+      : latest / b.target
+    : (latest - b.baseline) / (b.target - b.baseline);
   return Math.max(0, Math.min(1, frac));
 }

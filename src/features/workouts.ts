@@ -10,7 +10,7 @@
 import type { CardioActual, Exercise, ExerciseActual, ExerciseSet, Workout, WorkoutSession } from "../types";
 import { newId } from "../data/id";
 import { todayISO } from "./diary";
-import { INJURY_REGIONS, isExerciseExcluded } from "./safety/injuryExclusions";
+import { INJURY_REGIONS, isExerciseExcluded, isRunExcluded } from "./safety/injuryExclusions";
 
 let n = 0;
 const id = () => `seed-${n++}`;
@@ -201,13 +201,14 @@ export function buildSteps(workout: Workout): PlayerStep[] {
 }
 
 /**
- * For each injury the person entered, the workout's exercises that load it
- * (the same name patterns the plan validator rejects). Empty when none do.
+ * For each injury the person entered, the workout's exercises that load it, or
+ * the run itself (the same check the plan validator makes). Empty when none do.
  */
 export function injuryFlags(workout: Workout, injuries: readonly string[]): { label: string; exercises: string[] }[] {
   const out: { label: string; exercises: string[] }[] = [];
   for (const region of injuries) {
     const exercises = workout.exercises.filter((e) => isExerciseExcluded(e.name, [region])).map((e) => e.name);
+    if (isRunExcluded(workout, [region])) exercises.push(workout.name);
     if (exercises.length === 0) continue;
     const label = INJURY_REGIONS.find((r) => r.id === region)?.label ?? region;
     out.push({ label: label.toLowerCase(), exercises });
