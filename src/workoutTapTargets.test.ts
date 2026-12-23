@@ -8,6 +8,7 @@ it.each([
   [".set-rpe .chip", "L39"],
   [".summary-set", "nit 4"],
   [".unfinished-actions .btn", "nit 4"],
+  [".pause-card .btn", "nit 4"],
   [".pause-card .link-btn", "nit 4"],
 ])("%s is at least 44px (bug hunt D8 %s)", async (selector) => {
   // No Node types in this project: load fs without naming it to the compiler.

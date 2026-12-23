@@ -1804,9 +1804,13 @@ body {
 .pause-card h2 {
   margin: 0 0 4px;
 }
+.pause-card .btn {
+  min-height: 44px;
+}
 .pause-card .link-btn {
   margin-top: 2px;
   min-height: 44px;
+  justify-content: center;
 }
 
 /* Post-workout calorie-burn estimate */
