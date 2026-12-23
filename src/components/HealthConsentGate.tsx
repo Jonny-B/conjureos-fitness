@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
-import { ResetHealthData } from "./ResetHealthData";
+import { ResetHealthData, reachedAccount } from "./ResetHealthData";
 import {
   CONSENT_AGAIN,
   CONSENT_APP_NAME,
@@ -48,6 +48,8 @@ export function HealthConsentGate({
   const [declined, setDeclined] = useState<{ stored: boolean } | null>(null);
   // Whether anything they saved is here now: Clear all history can empty it.
   const [stored, setStored] = useState(true);
+  // Deleted here, and not in the account yet: the row that did it says so.
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (before !== "none") void hasHistory().then(setStored);
   }, [before]);
@@ -129,13 +131,18 @@ export function HealthConsentGate({
                 screen until you agree.{" "}
                 {stored
                   ? "What you saved before is still here. You can delete it below, or close the app and leave it."
-                  : "What you saved before is deleted. You can close the app."}
+                  : leaving
+                    ? "What you saved before is deleted on this device."
+                    : "What you saved before is deleted. You can close the app."}
               </p>
               <div className="section-label">Reset health data</div>
               <ResetHealthData
                 onDataCleared={() => {
                   onDataCleared?.();
-                  void hasHistory().then(setStored);
+                  void Promise.all([hasHistory(), reachedAccount()]).then(([left, reached]) => {
+                    setLeaving(!reached);
+                    setStored(left);
+                  });
                 }}
               />
             </>

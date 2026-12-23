@@ -34,6 +34,7 @@ describe("the agreement screen", () => {
     files.set("health-consent.json", OLD);
     files.set("coach.json", "{}");
     await (await repo()).savePlan(PLAN);
+    files.set("store.json", localStorage.getItem("conjure-fitness:store:v2")!); // the account has it too
     await open();
     expect(s.text()).toContain("You agreed to this before. We now list everything the app sends to the AI");
     expect(s.text()).toContain("Your plan and workouts are still here.");
@@ -56,8 +57,23 @@ describe("the agreement screen", () => {
     expect(s.text()).not.toMatch(/still here/);
     expect(await (await repo()).getPlan()).toBeNull();
     expect(files.has("coach.json")).toBe(false);
+    expect(files.get("store.json")).not.toContain('"get_fit"');
     // Saying no agreed to nothing.
     expect(files.get("health-consent.json")).toBe(OLD);
+  });
+
+  it("does not say deleted while the account may still have it", async () => {
+    files.set("health-consent.json", OLD);
+    await (await repo()).savePlan(PLAN); // and the account's file has not come
+    await open();
+    await s.tap("Not now");
+    const { act } = await import("react");
+    const clearAll = () => [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Clear all history"))!.querySelector("button")!;
+    await act(async () => clearAll().click());
+    await act(async () => clearAll().click());
+    await s.until(() => expect(s.text()).toContain("What you saved before is deleted on this device."));
+    expect(s.text()).toContain("It leaves your account the next time Conjure Fitness is open and online.");
+    expect(s.text()).not.toContain("You can close the app.");
   });
 
   it("agreed again and then withdrawn: it does not ask as if that had not been (review 2 nit 2)", async () => {

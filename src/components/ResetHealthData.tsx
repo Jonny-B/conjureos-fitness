@@ -30,7 +30,7 @@ export function ResetHealthData({ onDataCleared }: { onDataCleared?: () => void 
 }
 
 /** Whether what was just cleared here is gone from the account as well. */
-const reachedAccount = async (): Promise<boolean> =>
+export const reachedAccount = async (): Promise<boolean> =>
   (await getRepository()).deletionsReachedAccount().catch(() => false);
 
 /**
