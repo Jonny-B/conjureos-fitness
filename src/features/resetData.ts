@@ -13,6 +13,7 @@
 
 import { getRepository } from "../data/repository";
 import { vfs } from "../bridge/vfs";
+import { clearUnfinished } from "./unfinished";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "./flags";
 
 /** One independently clearable slice of the user's history. */
@@ -67,6 +68,7 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
       return;
     case "workouts":
       await repo.clearWorkoutHistory().catch(() => {});
+      clearUnfinished();
       return;
     case "sleep":
       await repo.clearSleep().catch(() => {});

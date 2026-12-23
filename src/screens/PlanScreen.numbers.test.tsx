@@ -43,6 +43,7 @@ const show = (p: Plan | null, onPlanChange = vi.fn()) =>
       goals={DEFAULT_GOALS}
       units="metric"
       onPlanChange={onPlanChange}
+      onRun={() => {}}
       onAskCoach={() => {}}
       onEditPlan={() => {}}
       onEditWorkouts={() => {}}

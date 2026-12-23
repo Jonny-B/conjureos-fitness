@@ -27,7 +27,8 @@ import { NumberField } from "../components/NumberField";
 import { pickWeightKg } from "../components/WeightCard";
 import { CheckIcon, PlayIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
-import { WorkoutRunner, metaLine } from "./WorkoutRunner";
+import type { WorkoutRun } from "../features/unfinished";
+import { metaLine } from "./WorkoutRunner";
 import { toIntInRange } from "../features/num";
 import { weekExerciseProgress, type WeekExerciseProgress } from "../features/exercise";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "../features/flags";
@@ -48,6 +49,7 @@ export function PlanScreen({
   goals,
   units,
   onPlanChange,
+  onRun,
   onAskCoach,
   onEditPlan,
   onEditWorkouts,
@@ -59,6 +61,8 @@ export function PlanScreen({
   goals: Goals;
   units: Profile["units"];
   onPlanChange: (plan: Plan | null) => void;
+  /** Open one of the plan's workouts. */
+  onRun: (run: WorkoutRun) => void;
   onAskCoach: (question: string) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
@@ -69,27 +73,6 @@ export function PlanScreen({
   /** Bumped by the app after any write, so derived views re-read. */
   nonce?: number;
 }) {
-  // A plan workout mid-run: overview → player → summary → reflect via the runner.
-  const [running, setRunning] = useState<ProgramWorkout | null>(null);
-
-  if (running) {
-    return (
-      <WorkoutRunner
-        workout={running.workout}
-        programWorkoutId={running.id}
-        benchmarkId={running.benchmarkId}
-        benchmarkIds={running.benchmarkIds}
-        isBenchmark={running.isBenchmark}
-        fromPlan
-        plan={plan}
-        units={units}
-        onPlanChange={onPlanChange}
-        onExit={() => setRunning(null)}
-        onEditWorkouts={onEditWorkouts}
-      />
-    );
-  }
-
   // ProgramSection carries its own "Your plan / Edit plan" header, but renders
   // nothing without a workout program — so a food-only plan needs its own
   // header or there is no way to reach the plan editor at all.
@@ -105,7 +88,16 @@ export function PlanScreen({
           units={units}
           onEditPlan={onEditPlan}
           onEditWorkouts={onEditWorkouts}
-          onStart={setRunning}
+          onStart={(pw) =>
+            onRun({
+              workout: pw.workout,
+              programWorkoutId: pw.id,
+              benchmarkId: pw.benchmarkId,
+              benchmarkIds: pw.benchmarkIds,
+              isBenchmark: pw.isBenchmark,
+              fromPlan: true,
+            })
+          }
           onPlanChange={onPlanChange}
         />
       )}

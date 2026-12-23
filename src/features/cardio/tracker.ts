@@ -59,7 +59,7 @@ const view = (t: Track, gpsError: boolean): CardioTrackState => {
 export function useGpsTracker(saved?: Track) {
   const available = isLocationAvailable();
   const trackRef = useRef<Track | null>(null);
-  trackRef.current ??= saved ? resumeAfterGap(saved, Date.now()) : newTrack();
+  trackRef.current ??= saved ? startClock(resumeAfterGap(saved, Date.now()), Date.now()) : newTrack();
   const gpsErrorRef = useRef(false);
   const unsubRef = useRef<(() => void) | null>(null);
   const [state, setState] = useState<CardioTrackState>(() => view(trackRef.current!, false));

@@ -1,16 +1,9 @@
 import { useState } from "react";
 import type { Profile, SetActual } from "../types";
 import { NumberField } from "./NumberField";
+import type { SetEntry } from "../features/player";
 import { formatSet, overloadSuggestion } from "../features/workoutHistory";
 import { liftToDisplay, liftToKg, weightUnit } from "../features/units";
-
-/** What the user actually did on a set, as typed into the recorder — all
- *  fields optional because a set can be logged before every box is filled. */
-export interface SetEntry {
-  reps?: number;
-  weightKg?: number;
-  rpe?: number;
-}
 
 interface Props {
   /** The prescribed set (reps/weight/duration targets). */
@@ -27,7 +20,7 @@ const RPE_OPTIONS = [6, 7, 8, 9, 10];
 /**
  * Records reps + weight (+ optional RPE) for a rep/weighted work step. Shows
  * "last time" and a progressive-overload nudge, and a plate calculator for
- * weighted sets. Timed sets don't use this — their countdown IS the metric.
+ * weighted sets. Timed sets don't use this: their time is the metric.
  */
 export function SetRecorder({ prescribed, last, value, units, onChange }: Props) {
   const [platesOpen, setPlatesOpen] = useState(false);

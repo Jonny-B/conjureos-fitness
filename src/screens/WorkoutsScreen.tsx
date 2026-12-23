@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Plan, Profile, Workout } from "../types";
+import type { Plan } from "../types";
 import { BUILT_IN_WORKOUTS, injuryFlags } from "../features/workouts";
 import { todayISO } from "../features/diary";
 import { fmtDuration } from "../features/units";
@@ -16,7 +16,8 @@ import {
 } from "../features/exercise";
 import { NumberField } from "../components/NumberField";
 import { PlayIcon, CloseIcon, TrashIcon } from "../components/icons";
-import { WorkoutRunner, metaLine } from "./WorkoutRunner";
+import type { WorkoutRun } from "../features/unfinished";
+import { metaLine } from "./WorkoutRunner";
 
 /**
  * Workouts tab — a library of ready-to-run workouts PLUS a "Completed today"
@@ -31,25 +32,21 @@ import { WorkoutRunner, metaLine } from "./WorkoutRunner";
  * screen is that surface, reached from the ring's Exercise row.
  */
 export function WorkoutsScreen({
-  units,
   plan,
-  onPlanChange,
+  onRun,
   date = todayISO(),
   nonce = 0,
   onMutated,
   exerciseOnly = false,
 }: {
-  units: Profile["units"];
   plan: Plan | null;
-  onPlanChange: (plan: Plan | null) => void;
+  onRun: (run: WorkoutRun) => void;
   date?: string;
   nonce?: number;
   onMutated?: () => void;
   /** Render only the completed-workouts list — no library, no runner. */
   exerciseOnly?: boolean;
 }) {
-  const [running, setRunning] = useState<Workout | null>(null);
-
   if (exerciseOnly) {
     return (
       <div className="workouts">
@@ -63,21 +60,6 @@ export function WorkoutsScreen({
     );
   }
 
-  if (running) {
-    return (
-      <WorkoutRunner
-        workout={running}
-        plan={plan}
-        units={units}
-        onPlanChange={onPlanChange}
-        onExit={() => {
-          setRunning(null);
-          onMutated?.();
-        }}
-      />
-    );
-  }
-
   return (
     <div className="workouts">
       <h1 className="screen-title">Workouts</h1>
@@ -88,7 +70,7 @@ export function WorkoutsScreen({
       <ul className="workout-list">
         {BUILT_IN_WORKOUTS.map((w) => (
           <li key={w.id}>
-            <button className="workout-card" onClick={() => setRunning(w)}>
+            <button className="workout-card" onClick={() => onRun({ workout: w })}>
               <div className="workout-card-text">
                 <div className="workout-name">{w.name}</div>
                 <div className="workout-summary">{w.summary}</div>

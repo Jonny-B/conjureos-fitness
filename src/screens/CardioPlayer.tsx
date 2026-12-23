@@ -1,8 +1,11 @@
 import { useState } from "react";
 import type { CardioActual, Profile, Workout } from "../types";
 import { useGpsTracker } from "../features/cardio/tracker";
-import { distanceUnit, fmtClock, fmtPace, kmToMi, paceUnit } from "../features/units";
+import { distanceUnit, fmtClock, fmtDistance, fmtDuration, fmtPace, kmToMi, paceUnit } from "../features/units";
+import type { Track } from "../features/cardio/track";
 import { ManualCardioEntry } from "../components/ManualCardioEntry";
+import { AskFirst } from "../components/AskFirst";
+import { useKeepCopy } from "../hooks/useKeepCopy";
 import { ChevronLeft } from "../components/icons";
 
 interface Props {
@@ -10,14 +13,22 @@ interface Props {
   units: Profile["units"];
   onFinish: (cardio: CardioActual) => void;
   onCancel: () => void;
+  /** An unfinished run to carry on with. */
+  saved?: Track;
+  /** Called with the run so far, for keeping. */
+  onKeep?: (track: Track) => void;
 }
 
 /** Cardio (run/bike) screen: live GPS distance/pace/time/splits, with a manual
  *  distance+duration path always reachable. */
-export function CardioPlayer({ workout, units, onFinish, onCancel }: Props) {
-  const { available, state, start, pause, resume, stop } = useGpsTracker();
-  const [manual, setManual] = useState(!available);
-  const [started, setStarted] = useState(false);
+export function CardioPlayer({ workout, units, onFinish, onCancel, saved, onKeep }: Props) {
+  const { available, state, start, pause, resume, stop, track } = useGpsTracker(saved);
+  const [manual, setManual] = useState(!available && !saved);
+  const [started, setStarted] = useState(Boolean(saved));
+  const [asking, setAsking] = useState(false);
+  useKeepCopy(started ? String(state.running) : null, () => onKeep?.(track()));
+  const end = () => (started ? setAsking(true) : onCancel());
+  const ride = workout.kind === "bike";
   const splits = units === "imperial" ? state.mileSplits : state.splits;
   const distDisplay = units === "imperial" ? kmToMi(state.distanceKm) : state.distanceKm;
 
@@ -25,23 +36,37 @@ export function CardioPlayer({ workout, units, onFinish, onCancel }: Props) {
     return (
       <div className="cardio-player">
         <div className="player-top">
-          <button className="link-btn back-link" onClick={onCancel}>
-            <ChevronLeft size={16} /> End
+          <button className="link-btn back-link" onClick={started ? () => setManual(false) : onCancel}>
+            <ChevronLeft size={16} /> {started ? "Back" : "End"}
           </button>
-          {available && (
+          {available && !started && (
             <button className="link-btn" onClick={() => setManual(false)}>Use GPS</button>
           )}
         </div>
         <h2 className="cardio-title">{workout.name}</h2>
-        <ManualCardioEntry units={units} onSave={onFinish} onCancel={onCancel} />
+        <ManualCardioEntry
+          units={units}
+          onSave={onFinish}
+          onCancel={started ? () => setManual(false) : onCancel}
+        />
       </div>
     );
   }
 
   return (
     <div className="cardio-player">
+      {asking && (
+        <AskFirst
+          title={`Discard this ${ride ? "ride" : "run"}?`}
+          body={`${fmtDistance(state.distanceKm, units)} in ${fmtClock(state.elapsedSec)} will not be saved.`}
+          keep="Keep going"
+          lose={`Discard ${ride ? "ride" : "run"}`}
+          onKeep={() => setAsking(false)}
+          onLose={onCancel}
+        />
+      )}
       <div className="player-top">
-        <button className="link-btn back-link" onClick={onCancel}>
+        <button className="link-btn back-link" onClick={end}>
           <ChevronLeft size={16} /> End
         </button>
         <button className="link-btn" onClick={() => setManual(true)}>Enter manually</button>
@@ -63,6 +88,12 @@ export function CardioPlayer({ workout, units, onFinish, onCancel }: Props) {
           </div>
         </div>
         {state.autoPaused && <div className="cardio-autopause">Auto-paused</div>}
+        {state.gapSec > 0 && (
+          <div className="notice notice-soft">
+            Nothing was recorded for {fmtDuration(state.gapSec)} while the app was closed or the phone was asleep. That
+            part is not in the distance or the time.
+          </div>
+        )}
         {started && !state.gps && state.gpsError && (
           <div className="notice notice-soft">
             <span>

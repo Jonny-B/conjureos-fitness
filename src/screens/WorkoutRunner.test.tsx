@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /** The guided player, tapped through the way a person uses it. */
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRepository } from "../data/repository";
-import { button, field, freshDevice, mount, tap, text, typeIn, unmount } from "../testing/screen";
-import type { Workout, WorkoutSession } from "../types";
+import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
+import { button, field, freshDevice, mount, settle, tap, text, typeIn, unmount } from "../testing/screen";
+import type { Exercise, Plan, Workout, WorkoutSession } from "../types";
 import { WorkoutRunner } from "./WorkoutRunner";
 
 vi.mock("../features/plan/planService", async (orig) => ({
@@ -15,7 +17,10 @@ vi.mock("../features/plan/planService", async (orig) => ({
 }));
 
 beforeEach(() => void freshDevice());
-afterEach(unmount);
+afterEach(async () => {
+  await unmount();
+  vi.useRealTimers();
+});
 
 const PRESS: Workout = {
   id: "w1",
@@ -98,5 +103,148 @@ describe("in pounds (bug hunt D8 F15)", () => {
     await tap("Start workout");
     expect(text()).toContain("Last time: 10 × 44 lb");
     expect(text()).toContain("Try 49 lb");
+  });
+});
+
+const circuit = (...exercises: [string, Exercise["sets"]][]): Workout => ({
+  id: "w2",
+  name: "Circuit",
+  exercises: exercises.map(([name, sets], i) => ({ id: `x${i}`, name, sets })),
+});
+const timed = (durationSec: number, restSec = 0) => ({ reps: null, durationSec, restSec });
+const useClock = () => vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+const pass = async (sec: number) => {
+  await act(async () => void vi.advanceTimersByTime(sec * 1000));
+  await settle();
+};
+/** The phone sleeps for `sec`: nothing ticks, then the screen comes back on. */
+const sleep = async (sec: number) => {
+  vi.setSystemTime(Date.now() + sec * 1000);
+  await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+};
+const hold = async () => {
+  await tap(/^Pause/);
+  await act(async () => void button("Hold to finish")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(async () => void (await new Promise((r) => setTimeout(r, 900))));
+};
+
+describe("what a timed set saves (bug hunt D8 F7)", () => {
+  it("saves the time held, the whole time when it runs out, and nothing when skipped", async () => {
+    useClock();
+    await show(circuit(["Plank", [timed(60), timed(60)]], ["Jumping Jacks", [timed(40), timed(40)]]));
+    await tap("Start workout");
+    await pass(20);
+    await tap(/^Done/);
+    await tap("Skip");
+    await pass(40.5);
+    expect(text()).toContain("Set 4 / 4");
+    await tap("Skip");
+    const sets = [...document.querySelectorAll(".summary-set")].map((x) => x.textContent);
+    expect(sets).toEqual(["20s", "40s"]);
+  });
+
+  it("goes to the summary when the last timed set runs out", async () => {
+    useClock();
+    await show(circuit(["Plank", [timed(30)]]));
+    await tap("Start workout");
+    await pass(31);
+    expect(text()).toContain("Nice work!");
+    expect(document.querySelector(".summary-set")!.textContent).toBe("30s");
+  });
+
+  it("does not save the set on screen when the workout is ended from Pause, or when it is skipped", async () => {
+    await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 0 }, { reps: 15, durationSec: null, restSec: 0 }, { reps: 15, durationSec: null, restSec: 0 }]]));
+    await tap("Start workout");
+    await tap("Done set");
+    await tap("Skip");
+    await hold();
+    expect(document.querySelectorAll(".summary-set")).toHaveLength(1);
+  });
+
+  it("times a benchmark with a stopwatch, and calls a faster time the record", async () => {
+    const mile = circuit(["1-mile run", [timed(600)]]);
+    const plan = {
+      id: "p",
+      program: {
+        benchmarks: [
+          { id: "b1", name: "1-mile run", exerciseKey: normalizeExerciseKey("1-mile run"), metric: "durationSec", target: 480, unit: "sec", lowerIsBetter: true, baseline: null, history: [] },
+        ],
+      },
+    } as unknown as Plan;
+    useClock();
+    for (const [sec, clock, record] of [[500, "8:20", true], [520, "8:40", false], [490, "8:10", true]] as const) {
+      await show(mile, { plan, isBenchmark: true, benchmarkId: "b1", benchmarkIds: ["b1"] });
+      await tap("Start workout");
+      await pass(30); // getting ready
+      expect(text()).toContain("0:00");
+      await tap(/^Start$/);
+      await pass(sec);
+      expect(text()).toContain(clock);
+      await tap("Finish");
+      expect(document.querySelector(".summary-set")!.textContent).toBe(clock);
+      expect(text().includes(`New PR, 1-mile run: ${clock}`)).toBe(record);
+      await tap("Continue");
+      await tap("Skip");
+      const [s] = await (await getRepository()).listWorkoutSessions(1);
+      expect(s!.byExercise![0]!.sets[0]!.durationSec).toBe(sec);
+      await unmount();
+    }
+  });
+});
+
+describe("the clock (bug hunt D8 F19)", () => {
+  it("leaves a pause out of the time, and catches a rest up after sleep", async () => {
+    useClock();
+    await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 60 }, { reps: 15, durationSec: null, restSec: 0 }]]));
+    await tap("Start workout");
+    await pass(30);
+    await tap("Done set");
+    await pass(10);
+    expect(text()).toContain("0:50");
+    await tap(/^Pause/);
+    await pass(3600);
+    await tap("Resume");
+    expect(text()).toContain("0:50");
+    await sleep(55);
+    expect(text()).toContain("Set 2 of 2");
+    await tap("Finish");
+    await tap("Continue");
+    await tap("Skip");
+    const [s] = await (await getRepository()).listWorkoutSessions(1);
+    expect(s!.durationSec).toBe(95);
+  });
+
+  it("asks for the screen to stay on, again after it slept, and not while paused", async () => {
+    const release = vi.fn(async () => {});
+    const request = vi.fn(async () => ({ released: false, release }));
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request } });
+    await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 0 }]]));
+    expect(request).not.toHaveBeenCalled();
+    await tap("Start workout");
+    expect(request).toHaveBeenCalledTimes(1);
+    await tap(/^Pause/);
+    expect(release).toHaveBeenCalledTimes(1);
+    await tap("Resume");
+    expect(request).toHaveBeenCalledTimes(2);
+    Reflect.deleteProperty(navigator, "wakeLock");
+  });
+});
+
+describe("a set recorded wrong", () => {
+  it("can be changed or taken out before the workout is saved (bug hunt D8 F3)", async () => {
+    await show(PRESS);
+    await tap("Start workout");
+    await tap("Done set");
+    await tap("Finish");
+    await tap("Change Dumbbell Press, set 1");
+    await typeIn(field("Weight"), "22,5", true);
+    await tap(/^Save$/);
+    expect(text()).toContain("10 × 22.5 kg");
+    await tap("Change Dumbbell Press, set 2");
+    await tap("Remove this set");
+    await tap("Continue");
+    await tap("Skip");
+    const [s] = await (await getRepository()).listWorkoutSessions(1);
+    expect(s!.byExercise![0]!.sets.map((x) => x.weightKg)).toEqual([22.5]);
   });
 });

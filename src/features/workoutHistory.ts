@@ -87,12 +87,12 @@ export function summarize(byExercise: ExerciseActual[]): SessionStats {
   return { totalSets, totalReps, totalVolumeKg, totalWorkSec };
 }
 
-/** A personal record beaten in the session just finished: the heaviest
- *  weight, most reps, or longest hold yet recorded for that movement. */
+/** A personal record beaten in the session just finished: the heaviest weight,
+ *  most reps, longest hold or fastest time yet recorded for that movement. */
 export interface PR {
   exerciseKey: string;
   name: string;
-  kind: "weight" | "reps" | "hold";
+  kind: "weight" | "reps" | "hold" | "time";
   value: number;
 }
 
@@ -114,17 +114,29 @@ const bestInHistory = (
   return best;
 };
 
+const shortest = (sets: SetActual[]) => Math.min(...sets.map((s) => s.durationSec || Infinity));
+
 /**
  * Personal records set in `session` versus everything in `priorSessions`.
- * Heaviest weight, most reps at bodyweight, or longest hold — whichever the
- * exercise is measured by — when this session beat the prior best.
+ * Heaviest weight, most reps at bodyweight, or longest hold, whichever the
+ * exercise is measured by, when this session beat the prior best. `faster`
+ * names the exercises (by key) where the shortest time wins.
  */
 export function detectPRs(
   session: ExerciseActual[],
   priorSessions: WorkoutSession[],
+  faster: readonly string[] = [],
 ): PR[] {
   const prs: PR[] = [];
   for (const ex of session) {
+    if (faster.includes(ex.exerciseKey)) {
+      const time = shortest(ex.sets);
+      const best = shortest(
+        priorSessions.flatMap((s) => s.byExercise ?? []).filter((e) => e.exerciseKey === ex.exerciseKey).flatMap((e) => e.sets),
+      );
+      if (time < best) prs.push({ exerciseKey: ex.exerciseKey, name: ex.name, kind: "time", value: time });
+      if (Number.isFinite(time)) continue;
+    }
     const maxWeight = Math.max(0, ...ex.sets.map((s) => s.weightKg ?? 0));
     const maxReps = Math.max(0, ...ex.sets.filter((s) => s.weightKg == null).map((s) => s.reps ?? 0));
     const maxHold = Math.max(0, ...ex.sets.map((s) => s.durationSec ?? 0));

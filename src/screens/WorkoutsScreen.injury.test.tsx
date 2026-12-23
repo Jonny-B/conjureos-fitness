@@ -30,7 +30,7 @@ async function render(plan: Plan | null) {
   host = document.createElement("div");
   document.body.append(host);
   await act(async () => {
-    createRoot(host!).render(<WorkoutsScreen units="metric" plan={plan} onPlanChange={() => {}} />);
+    createRoot(host!).render(<WorkoutsScreen plan={plan} onRun={() => {}} />);
   });
   return host;
 }

@@ -1,0 +1,239 @@
+// @vitest-environment jsdom
+/** A workout or run in progress is not lost (bug hunt D8 F6). */
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocationSample } from "./bridge/location";
+import { __resetRepository, getRepository } from "./data/repository";
+import { simulate } from "./features/cardio/simulate";
+import { recordHealthConsent } from "./features/healthConsent";
+import { readUnfinished } from "./features/unfinished";
+import { button, freshDevice, mount, settle, tap, text, unmount } from "./testing/screen";
+
+let fix: ((s: LocationSample) => void) | null = null;
+vi.mock("./bridge/location", async (orig) => ({
+  ...(await orig<typeof import("./bridge/location")>()),
+  isLocationAvailable: () => true,
+  watchLocation: (on: (s: LocationSample) => void) => {
+    fix = on;
+    return () => void (fix = null);
+  },
+}));
+
+import { App } from "./App";
+
+beforeEach(async () => {
+  freshDevice();
+  await recordHealthConsent();
+  vi.stubGlobal("__APP_VERSION__", "test");
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date(2026, 11, 23, 10, 0) });
+});
+afterEach(async () => {
+  await unmount();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const pass = (sec: number) => act(async () => void vi.advanceTimersByTime(sec * 1000));
+/** The page is closed, and opened again `sec` later. */
+async function reopen(sec: number) {
+  await unmount();
+  __resetRepository();
+  await pass(sec);
+  await mount(<App />);
+}
+const saved = async () => (await getRepository()).listWorkoutSessions(10);
+
+/** The upper-body workout, with its first set done and the rest running. */
+async function oneSetIn() {
+  await mount(<App />);
+  await tap("Workouts");
+  await tap("Dumbbell Upper");
+  await tap("Start workout");
+  await tap("Done set");
+}
+
+async function walk(minutes: number, east = 0) {
+  const { fixes } = simulate({ legs: [{ kmh: 5, sec: minutes * 60 }], every: 2.5, accuracy: 5, noise: 0 });
+  await act(async () => {
+    for (const f of fixes) {
+      vi.advanceTimersByTime(2500);
+      fix!({ ...f, lon: f.lon + east });
+    }
+  });
+}
+const shownKm = () => Number(/(\d+\.\d\d)km/.exec(text())![1]);
+
+describe("a workout in progress", () => {
+  it("is still there after a tap on another tab, paused meanwhile", async () => {
+    await oneSetIn();
+    await pass(10); // of a 60 s rest
+    await tap("Home");
+    expect(text()).toContain("Not finished");
+    expect(text()).toContain("Dumbbell Upper");
+    expect(text()).toContain("1 set done");
+    await pass(300);
+    expect(text()).toContain("5 min ago");
+    await tap("Resume");
+    expect(text()).toContain("REST");
+    expect(text()).toContain("0:50");
+  });
+
+  it("is offered after the app was closed, and finishes with every set", async () => {
+    await oneSetIn();
+    await pass(10);
+    await reopen(3 * 3600);
+    expect(text()).toContain("Started 3 hours ago, 1 set done");
+    await tap("Resume");
+    await tap("Skip"); // the rest
+    await tap("Done set");
+    await tap(/^Pause/);
+    await act(async () => void button("Hold to finish")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 900))));
+    await tap("Continue");
+    await tap("Skip");
+    const [s] = await saved();
+    expect(s!.byExercise![0]!.sets).toHaveLength(2);
+    expect(s!.durationSec).toBe(10); // not the three hours it was closed
+    expect(readUnfinished()).toBeNull();
+  });
+
+  it("is thrown away only after asking", async () => {
+    await oneSetIn();
+    await tap("Home");
+    await tap("Discard");
+    expect(text()).toContain("1 set will not be saved.");
+    await tap("Keep it");
+    expect(text()).toContain("Not finished");
+    await tap("Discard");
+    await tap("Discard workout");
+    expect(text()).not.toContain("Not finished");
+    await reopen(10);
+    expect(text()).not.toContain("Not finished");
+  });
+
+  it("asks before another workout takes its place", async () => {
+    await oneSetIn();
+    await tap("Workouts");
+    await tap("Core Finisher");
+    expect(text()).toContain("Dumbbell Upper is not finished");
+    await tap("Resume Dumbbell Upper");
+    expect(text()).toContain("REST");
+    await tap("Workouts");
+    await tap("Core Finisher");
+    await tap("Discard it and start");
+    expect(text()).toContain("Start workout");
+    expect(readUnfinished()).toBeNull();
+  });
+
+  it("asks before Discard on the summary", async () => {
+    await oneSetIn();
+    await tap(/^Pause/);
+    await tap("Discard workout");
+    expect(text()).toContain("1 set will not be saved.");
+    await tap("Keep it");
+    await tap("Resume");
+    expect(text()).toContain("REST");
+  });
+
+  it("goes when nothing was started", async () => {
+    await mount(<App />);
+    await tap("Workouts");
+    await tap("Dumbbell Upper");
+    await tap("Home");
+    expect(text()).not.toContain("Not finished");
+  });
+
+  it("is not offered once it was saved", async () => {
+    await oneSetIn();
+    await tap(/^Pause/);
+    await act(async () => void button("Hold to finish")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 900))));
+    await tap("Continue");
+    const left = localStorage.getItem("conjure-fitness:unfinished:v1")!;
+    await tap("Skip");
+    expect(await saved()).toHaveLength(1);
+    // Closed before it could be forgotten.
+    localStorage.setItem("conjure-fitness:unfinished:v1", left);
+    await reopen(10);
+    expect(text()).not.toContain("Finished, not saved");
+    expect(readUnfinished()).toBeNull();
+  });
+
+  it("goes with the workout history", async () => {
+    await oneSetIn();
+    await tap("Home");
+    await tap("Settings");
+    const row = () => [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Workout history"))!;
+    for (let i = 0; i < 2; i++) {
+      await act(async () => row().querySelector("button")!.click());
+      await settle();
+    }
+    expect(readUnfinished()).toBeNull();
+    expect(text()).not.toContain("Not finished");
+  });
+});
+
+it("a withdrawn agreement to keep health data takes the workout in progress with it", async () => {
+  await oneSetIn();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await tap("Settings");
+  await tap("Withdraw consent to collect health data");
+  expect(text()).toContain("Agree and continue");
+  await pass(30);
+  expect(readUnfinished()).toBeNull();
+});
+
+describe("a GPS run in progress", () => {
+  async function running() {
+    await mount(<App />);
+    await tap("Workouts");
+    await tap("Morning Run");
+    await tap("Start workout");
+    await tap("Start");
+    await walk(6);
+  }
+
+  it("goes on recording behind another tab", async () => {
+    await running();
+    const before = shownKm();
+    expect(before).toBeGreaterThan(0.47);
+    await tap("Home");
+    expect(text()).toContain("Still going");
+    await walk(6, 0.0059);
+    await tap("Resume");
+    expect(shownKm()).toBeGreaterThan(before + 0.45);
+    expect(text()).not.toContain("Nothing was recorded");
+  });
+
+  it("picks up after the app was closed, says there is a gap, and draws no line across it", async () => {
+    await running();
+    const before = shownKm();
+    await reopen(20 * 60);
+    expect(fix).toBeNull(); // nothing is recorded until the person says so
+    await tap("Resume");
+    expect(text()).toContain("Nothing was recorded for 20 min");
+    await walk(6, 0.05); // 4 km away
+    expect(shownKm()).toBeGreaterThan(before + 0.45);
+    expect(shownKm()).toBeLessThan(before + 0.55);
+    await tap("Finish");
+    await tap("Skip");
+    const [s] = await saved();
+    expect(s!.durationSec! / 60).toBeGreaterThan(11);
+    expect(s!.durationSec! / 60).toBeLessThan(12.2);
+    expect(s!.cardio!.track!.filter((p) => p.gap)).toHaveLength(1);
+  });
+
+  it("asks before End, and comes back from entering it by hand", async () => {
+    await running();
+    await tap("End");
+    expect(text()).toMatch(/Discard this run\?0\.\d\d km in \d:\d\d will not be saved/);
+    await tap("Keep going");
+    await tap("Enter manually");
+    await tap("Cancel");
+    expect(shownKm()).toBeGreaterThan(0.47);
+    await tap("End");
+    await tap("Discard run");
+    expect(readUnfinished()).toBeNull();
+    expect(await saved()).toHaveLength(0);
+  });
+});
