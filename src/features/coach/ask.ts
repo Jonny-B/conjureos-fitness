@@ -12,6 +12,7 @@
  * conversation started here is still there when the trainer comes back.
  */
 
+import { isAssumedWeight } from "../calories";
 import { aiErrorMessage, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { completeUnderAgreement, isAiNotAgreed } from "../aiGate";
 import { healthConsentGeneration } from "../healthConsent";
@@ -108,7 +109,7 @@ async function askContext(): Promise<string> {
     const parts = [`TODAY\n${renderDayForPrompt(today, units)}`];
 
     const bio: string[] = [];
-    if (profile?.weightKg) bio.push(`Weight: ${fmtWeight(profile.weightKg, units)}.`);
+    if (profile?.weightKg && !isAssumedWeight([], profile)) bio.push(`Weight: ${fmtWeight(profile.weightKg, units)}.`);
     if (profile?.direction) {
       const dir =
         profile.direction === "lose"

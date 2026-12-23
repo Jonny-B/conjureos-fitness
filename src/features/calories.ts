@@ -41,7 +41,8 @@ export function latestWeightKg(weights: WeightEntry[], profile: Profile | null):
 
 /**
  * Whether that weight is only the average a plan starts from. A plan made
- * without a weight still stores a profile, filled in with DEFAULT_PROFILE.
+ * without a weight, or a choice of units made before any plan, still stores a
+ * profile, filled in with DEFAULT_PROFILE.
  */
 export function isAssumedWeight(weights: WeightEntry[], profile: Profile | null): boolean {
   if (weights.length > 0 || !profile) return false;
@@ -111,7 +112,7 @@ async function estimateViaAi(
     `Workout: ${workout.name} (${workout.kind ?? "strength"}).`,
     `Duration: ${Math.round(minutes)} min.`,
     session.cardio?.distanceKm ? `Distance: ${session.cardio.distanceKm.toFixed(2)} km.` : "",
-    profile ? `Athlete: ${profile.sex}, age ${profile.age}, ${Math.round(profile.weightKg)} kg.` : "",
+    profile && !isAssumedWeight([], profile) ? `Athlete: ${profile.sex}, age ${profile.age}, ${Math.round(profile.weightKg)} kg.` : "",
   ]
     .filter(Boolean)
     .join(" ");

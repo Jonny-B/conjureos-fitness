@@ -1,3 +1,4 @@
+import { isAssumedWeight } from "../features/calories";
 import { useEffect, useRef, useState } from "react";
 import type {
   ActivityLevel,
@@ -144,7 +145,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // in the cog is lost or re-typed; fall back to the same defaults as before
   // when there's no profile yet.
   const given = editPlan?.safety;
-  const [age, setAge] = useState<number | undefined>(profile?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
+  // Not the numbers a profile was filled in with when none had been given.
+  const stats = isAssumedWeight([], profile ?? null) ? null : profile;
+  const [age, setAge] = useState<number | undefined>(stats?.age ?? (given ? AGE_FOR_BAND[given.ageBand] : 30));
   const [pregnant, setPregnant] = useState(given?.pregnant ?? false);
   const [cardiacFlag, setCardiacFlag] = useState(given?.cardiacFlag ?? false);
   const [injuries, setInjuries] = useState<Set<string>>(new Set(given?.injuries));
@@ -161,8 +164,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(profile?.experienceLevel ?? "beginner");
   const [equipment, setEquipment] = useState("");
   const [unitPref, setUnitPref] = useState<Profile["units"]>(profile?.units ?? units);
-  const [heightCm, setHeightCm] = useState<number | undefined>(profile?.heightCm);
-  const [weightKg, setWeightKg] = useState<number | undefined>(profile?.weightKg);
+  const [heightCm, setHeightCm] = useState<number | undefined>(stats?.heightCm);
+  const [weightKg, setWeightKg] = useState<number | undefined>(stats?.weightKg);
   const [goalWeightKg, setGoalWeightKg] = useState<number | undefined>(profile?.goalWeightKg);
   const [sex, setSex] = useState<Sex>(profile?.sex ?? "female");
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile?.activityLevel ?? "moderate");

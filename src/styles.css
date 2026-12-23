@@ -3741,6 +3741,11 @@ input[type="date"].text-input {
   .screen {
     padding: 28px 40px 56px;
   }
+  .overview-actions {
+    left: var(--rail-w);
+    bottom: 0;
+    padding-inline: 40px;
+  }
   .screen > * {
     max-width: 1120px;
     margin-inline: auto;
@@ -3796,6 +3801,10 @@ input[type="date"].text-input {
   .tabbar,
   .app-version {
     left: max(0px, calc((100vw - 1400px - var(--rail-w)) / 2));
+  }
+  .overview-actions {
+    left: calc(var(--rail-w) + max(0px, (100vw - 1400px - var(--rail-w)) / 2));
+    right: max(0px, calc((100vw - 1400px - var(--rail-w)) / 2));
   }
 }
 
