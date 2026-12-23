@@ -11,6 +11,7 @@ import { App } from "./App";
 import { __resetRepository } from "./data/repository";
 import { mergeStores } from "./data/mergeStores";
 import { todayISO } from "./features/diary";
+import { HEALTH_CONSENT_VERSION } from "./features/healthConsent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -27,7 +28,7 @@ beforeEach(async () => {
   reads = 0;
   const empty = { v: 3, profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [] };
   files.set("store.json", JSON.stringify(empty));
-  files.set("health-consent.json", JSON.stringify({ version: 1, acceptedAt: "2026-01-01T00:00:00.000Z" }));
+  files.set("health-consent.json", JSON.stringify({ version: HEALTH_CONSENT_VERSION, acceptedAt: "2026-01-01T00:00:00.000Z" }));
   (window as unknown as { __vfs?: unknown }).__vfs = {
     read: async (p: string) => {
       if (p === "store.json") reads++;
