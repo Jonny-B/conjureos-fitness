@@ -195,6 +195,25 @@ describe("modifyPlanInPlace", () => {
     expect(saved.program!.benchmarks.map((b) => b.name)).not.toContain("Push-ups");
   });
 
+  it("dates the safety answers that were changed, after any seen before, and only those", async () => {
+    const ctx = { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } };
+    const seen = { ...both, safety: { ...both.safety, injuries: ["wrist", "knee"] } };
+    const same = await modifyPlanInPlace(seen, cur, { safety: { ...seen.safety, injuries: ["knee", "wrist"], activityLevel: "light" } }, ctx);
+    expect(same.plan.safety).toEqual({ ...seen.safety, activityLevel: "light" });
+    // Answered on another device, by a clock that is ahead, since this edit was opened.
+    const ahead = new Date(Date.now() + 60_000).toISOString();
+    const now = { ...seen, safety: { ...seen.safety, pregnant: true, answeredAt: ahead } };
+    const res = await modifyPlanInPlace(now, cur, { safety: { ...seen.safety, injuries: ["wrist"] } }, { ...ctx, seen });
+    expect(res.plan.safety).toMatchObject({ pregnant: true, injuries: ["wrist"] });
+    expect(res.plan.safety.answeredAt! > ahead).toBe(true);
+    // Nor is a workout changed for an injury this edit never showed.
+    const press = { id: "e1", name: "Shoulder Press", sets: [{ reps: 8, durationSec: null, restSec: 60 }] };
+    const program = { ...workoutProgram, workouts: [{ id: "t1", workout: { id: "w2", name: "Upper", exercises: [press] } }] };
+    const hurt = { ...now, program, safety: { ...now.safety, injuries: ["wrist", "knee", "shoulder"] } } as Plan;
+    const edited = await modifyPlanInPlace(hurt, cur, { safety: seen.safety, endDate: "2026-09-01" }, { ...ctx, seen: { ...seen, safety: { ...seen.safety, injuries: [] } } });
+    expect(edited.plan.program!.workouts[0]!.workout.exercises[0]!.name).toBe("Shoulder Press");
+  });
+
   it("leaves the calorie target null for a workouts-only plan", async () => {
     const getFit: Plan = { ...both, mode: "get_fit", targets: { dailyCalories: null } };
     const res = await modifyPlanInPlace(

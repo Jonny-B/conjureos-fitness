@@ -469,6 +469,9 @@ export interface SafetyIntake {
   injuries: string[];
   /** Self-reported baseline, reuses the profile scale. */
   activityLevel: ActivityLevel;
+  /** When these answers were last given on a plan that was there already. Absent
+   *  while they are as the plan was made, and on what older versions wrote. */
+  answeredAt?: string;
 }
 
 /**

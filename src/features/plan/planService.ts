@@ -194,6 +194,13 @@ export async function commitNewPlan(
   return { plan, profile, goals };
 }
 
+/** The answers as given now, dated after any this device has seen, so that a
+ *  slow clock does not make them the older ones (data/mergeStores.ts). */
+function answeredNow(safety: SafetyIntake, before: SafetyIntake | undefined): SafetyIntake {
+  const last = Date.parse(before?.answeredAt ?? "");
+  return { ...safety, answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString() };
+}
+
 /** Put one answer on the safety answers of the plan as stored now. `open` is what
  *  is still to be asked. */
 export async function saveSafetyAnswer(
@@ -204,7 +211,7 @@ export async function saveSafetyAnswer(
   const plan = await storedPlan(seen);
   if (plan?.id !== seen.id) return plan;
   const { safetyOpen: _asked, ...rest } = plan;
-  const next: Plan = { ...rest, safety: answer(plan.safety), ...(open ? { safetyOpen: open } : { safetyAsked: true }) };
+  const next: Plan = { ...rest, safety: answeredNow(answer(plan.safety), plan.safety), ...(open ? { safetyOpen: open } : { safetyAsked: true }) };
   await persist("your answer", (await getRepository()).savePlan(next));
   return next;
 }
@@ -311,6 +318,18 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
   return "modify";
 }
 
+const SAFETY_ANSWERS = ["ageBand", "pregnant", "cardiacFlag", "injuries"] as const;
+
+/** The stored safety answers with what the person changed of them. `seen` is what
+ *  the edit was opened with: an answer given on another device since then is not
+ *  taken back by a screen that still showed the old one. */
+function editedAnswers(stored: SafetyIntake, seen: SafetyIntake, edited: SafetyIntake): SafetyIntake {
+  const said = (s: SafetyIntake, field: (typeof SAFETY_ANSWERS)[number]) => (field === "injuries" ? [...(s?.injuries ?? [])].sort().join() : s?.[field] || false);
+  const changed = SAFETY_ANSWERS.filter((field) => said(seen, field) !== said(edited, field));
+  const next = { ...stored, activityLevel: edited.activityLevel, ...Object.fromEntries(changed.map((field) => [field, edited[field]])) };
+  return changed.length ? answeredNow(next, stored) : next;
+}
+
 /** What an in-place edit from the wizard may change. */
 export type PlanEdit = Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "daysPerWeek" | "safety">;
 
@@ -330,7 +349,8 @@ export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
   patch: PlanEdit,
-  ctx: { currentProfile: Profile | null; currentGoals: Goals },
+  /** `seen`: the plan as it was when the edit was opened, if not `plan`. */
+  ctx: { currentProfile: Profile | null; currentGoals: Goals; seen?: Plan },
 ): Promise<CommitResult> {
   const profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body);
   const repo = await getRepository();
@@ -340,10 +360,12 @@ export async function modifyPlanInPlace(
     ? goalsToTargets(recommendGoals(profile))
     : plan.targets ?? { dailyCalories: null };
 
+  const safety = patch.safety && editedAnswers(plan.safety, (ctx.seen ?? plan).safety, patch.safety);
+  // An injury they have not seen here waits for their OK (`ruledOutIn`).
   const { changes: _said, ...fitted } = refitPlan(plan, patch.safety ?? plan.safety);
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch, ...fitted, safetyAsked: plan.safetyAsked || patch.safety != null },
+    { targets, ...patch, ...fitted, ...(safety ? { safety } : {}), safetyAsked: plan.safetyAsked || patch.safety != null },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };

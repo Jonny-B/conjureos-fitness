@@ -8,6 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { dismissFailure } from "./data/saveFailure";
 import { __resetRepository } from "./data/repository";
 import { changeTime, draftOf, mergeStores, noteChanges } from "./data/mergeStores";
 import type { StoreShape } from "./data/mockRepository";
@@ -146,6 +147,7 @@ describe("a plan open in the editor", () => {
   const editToTheEnd = async () => {
     for (const words of ["Edit plan", "Continue", "Continue", "Review changes"]) await tap(words);
   };
+  afterEach(dismissFailure);
   const notice = () => document.querySelector('[role="alert"]')?.textContent;
 
   it("is not written into the one that took its place on another device, and the person is told", async () => {
@@ -185,6 +187,14 @@ describe("a plan open in the editor", () => {
     await tap("Save");
     expect(notice()).toContain("A new plan took the place of this one on another device");
     expect(stored().plan!.program!.workouts).toHaveLength(1);
+  });
+
+  it("leaves a safety answer given on another device meanwhile, when it did not change that one", async () => {
+    await editToTheEnd();
+    changedThere((s) => (s.plan!.safety = { ...s.plan!.safety, pregnant: true, answeredAt: new Date().toISOString() }));
+    await tap("Save changes");
+    expect(notice()).toBeUndefined();
+    expect(stored().plan!.safety).toMatchObject({ pregnant: true, injuries: [] });
   });
 });
 

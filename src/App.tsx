@@ -466,6 +466,7 @@ export function App() {
         const res = await modifyPlanInPlace(stored, body, patch, {
           currentProfile: profile,
           currentGoals: goals,
+          seen: planEditor,
         });
         if (res.profile) setProfile(res.profile);
         setGoals(res.goals);
