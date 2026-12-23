@@ -105,7 +105,11 @@ export function WorkoutOverview({
               <li className="overview-ex" key={e.id}>
                 <div className="overview-ex-row">
                   <span className="overview-ex-name">{e.name}</span>
-                  <span className="overview-ex-sets">{setSummary(e.sets, units)}</span>
+                  <span className="overview-ex-sets">
+                    {setSummary(e.sets, units)}
+                    {/* The other half of an interval. */}
+                    {cardio && e.sets.length > 1 && e.sets[0]!.restSec > 0 && `, ${fmtSeconds(e.sets[0]!.restSec)} rest`}
+                  </span>
                 </div>
                 {e.notes && <div className="overview-ex-notes">{e.notes}</div>}
                 <ExplainerDropdown name={e.name} />

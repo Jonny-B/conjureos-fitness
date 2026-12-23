@@ -24,7 +24,7 @@ it("lists what a run is made of, and adds up its time", async () => {
       { id: "c", name: "Cool-down walk", sets: timed(300, 0, 1) },
     ],
   });
-  expect(text()).toContain("Easy jog8 × 60s");
+  expect(text()).toContain("Easy jog8 × 60s, 2:00 rest");
   expect(text()).toContain("Walk between them.");
   expect(text()).toContain("~34 min");
 });

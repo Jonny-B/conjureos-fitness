@@ -3060,6 +3060,9 @@ button.home-card:hover {
 .body-stats .field span {
   white-space: nowrap;
 }
+.body-stats .field .field-hint {
+  white-space: normal;
+}
 .units-toggle { flex-wrap: nowrap; }
 .units-toggle .chip { padding: 7px 10px; font-size: 12px; }
 .plan-dates { align-items: end; gap: 14px; }
