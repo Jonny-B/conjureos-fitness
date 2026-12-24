@@ -8,7 +8,7 @@ import { getRepository, __resetRepository } from "../../data/repository";
 import { DEFAULT_GOALS, DEFAULT_PROFILE, type Plan, type Profile } from "../../types";
 import { applyCoachPlanChange, saveTypedTargets, type CoachPlanChange } from "../plan/planService";
 import { inToCm, lbToKg } from "../units";
-import { belowHealthyWeight, LOW_WEIGHT_LINE, rulesOutWeightLoss } from "./intakeGate";
+import { belowHealthyWeight, GATED_LOSS_LINE, LOW_WEIGHT_LINE, rulesOutWeightLoss } from "./intakeGate";
 
 const plan: Plan = {
   id: "p1", mode: "get_fit", durationWeeks: 4, startDate: "2026-12-01", endDate: "2026-12-28", goals: [],
@@ -31,12 +31,13 @@ const change = async (profile: Profile, c: Partial<CoachPlanChange>, on: Plan = 
 beforeEach(() => __resetRepository());
 
 describe("the healthy range", () => {
-  it("starts at BMI 18.5, which is in it, in kilograms and in pounds", () => {
-    expect(belowHealthyWeight(74, 200)).toBe(false);
-    expect(belowHealthyWeight(73.99, 200)).toBe(true);
+  it("starts at BMI 18.5 as the app shows it, in kilograms and in pounds", () => {
+    // At 170 cm, 53.4 kg reads "BMI 18.5" and 53.3 kg "BMI 18.4", as in Conjure Health.
+    expect(belowHealthyWeight(53.4, 170)).toBe(false);
+    expect(belowHealthyWeight(53.3, 170)).toBe(true);
     const kg = (lb: number) => Math.round(lbToKg(lb) * 100) / 100;
-    expect(belowHealthyWeight(kg(118.2), inToCm(67))).toBe(false);
-    expect(belowHealthyWeight(kg(118), inToCm(67))).toBe(true);
+    expect(belowHealthyWeight(kg(118), inToCm(67))).toBe(false);
+    expect(belowHealthyWeight(kg(117.7), inToCm(67))).toBe(true);
   });
 
   it("says nothing without a weight or a height, or to someone who gains or stays", () => {
@@ -50,7 +51,7 @@ describe("the healthy range", () => {
 
 describe("a goal weight the coach sets", () => {
   it("is set down to BMI 18.5 and not below it", async () => {
-    const low = await change(tall, { goalWeightKg: 73.9 });
+    const low = await change(tall, { goalWeightKg: 73.7 });
     expect(low).toMatchObject({ plan: null, done: [], notDone: [LOW_WEIGHT_LINE], profile: { direction: "maintain" } });
     expect(low.profile.goalWeightKg).toBeUndefined();
     expect((await change(tall, { goalWeightKg: 74 })).profile).toMatchObject({ goalWeightKg: 74, direction: "lose" });
@@ -63,6 +64,32 @@ describe("a goal weight the coach sets", () => {
     // The newest weigh-in is the weight now.
     await (await getRepository()).upsertWeight({ date: "2026-12-20", weightKg: 48 });
     expect((await change({ ...thin, weightKg: 70 }, { goalWeightKg: 46 })).notDone).toEqual([LOW_WEIGHT_LINE]);
+  });
+
+  it("is not a little lower either, which counts as staying (review F1)", async () => {
+    // At 172 cm the range starts at 54.6 kg.
+    for (const [weightKg, goalWeightKg] of [[45, 44.1], [55.4, 54.5], [54.6, 54.5]] as const)
+      expect((await change({ ...tall, heightCm: 172, weightKg }, { goalWeightKg })).notDone).toEqual([LOW_WEIGHT_LINE]);
+    expect((await change({ ...tall, heightCm: 172, weightKg: 55.4 }, { goalWeightKg: 54.6 })).profile).toMatchObject({ goalWeightKg: 54.6, direction: "maintain" });
+    // With no height there is no telling, so it is asked for.
+    expect((await change(noHeight, { goalWeightKg: 59.5 })).notDone).toEqual([expect.stringMatching(/needs your height first/)]);
+    // The weight now, to the 0.1 kg a goal is kept to, is staying.
+    expect((await change({ ...tall, heightCm: 172, weightKg: 45.04 }, { goalWeightKg: 45 })).profile.goalWeightKg).toBe(45);
+    expect((await change({ ...noHeight, weightKg: 45.04 }, { goalWeightKg: 45 })).profile.goalWeightKg).toBe(45);
+  });
+
+  it("is not lower at all when the safety answers call for logging only (review F2)", async () => {
+    const heavy = { ...tall, heightCm: 165, weightKg: 71 };
+    for (const answer of [{ ageBand: "under_18" }, { pregnant: true }, { cardiacFlag: true }] as const) {
+      const gated: Plan = { ...plan, mode: "logging_only", safety: { ...plan.safety, ...answer } };
+      const res = await change(heavy, { goalWeightKg: 60 }, gated);
+      expect(res).toMatchObject({ plan: null, done: [], notDone: [GATED_LOSS_LINE] });
+      expect(res.profile.goalWeightKg).toBeUndefined();
+      expect((await change(heavy, { goalWeightKg: 75 }, gated)).profile.goalWeightKg).toBe(75);
+    }
+    // Whether they are pregnant is still being asked.
+    const open: Plan = { ...plan, safetyOpen: { pregnant: true, cardiacFlag: false, injuries: [] } };
+    expect((await change(heavy, { goalWeightKg: 60 }, open)).notDone).toEqual([GATED_LOSS_LINE]);
   });
 
   it("needs a height to lose weight, which is not kept, and none to gain", async () => {

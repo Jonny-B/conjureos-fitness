@@ -45,7 +45,7 @@ import { planChanges, programChanges } from "./whatChanged";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { isAssumedWeight, latestWeightKg } from "../calories";
 import { isGiven } from "../profile";
-import { LOW_WEIGHT_LINE, requiresLoggingOnly, rulesOutWeightLoss } from "../safety/intakeGate";
+import { GATED_LOSS_LINE, LOW_WEIGHT_LINE, requiresLoggingOnly, rulesOutWeightLoss, saysPregnant } from "../safety/intakeGate";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
 import { fmtWeight } from "../units";
@@ -673,9 +673,10 @@ const PLAN_GONE = "That plan is no longer the one you are on.";
  * counterpart to program tweaks. Persists the profile (for goal weight, which
  * also recomputes the calorie target) and the plan/goals.
  *
- * A goal to lose weight is only set where it can be checked that neither the
- * weight now nor the goal is below the healthy range (ConjureOS bug hunt D11,
- * SW1). The wizard does not ask how tall someone is, so the coach asks.
+ * A goal below the weight now is only set where it can be checked that neither
+ * is below the healthy range (ConjureOS bug hunt D11, SW1), and never when the
+ * safety answers call for logging only. The wizard does not ask how tall someone
+ * is, so the coach asks.
  */
 export async function applyCoachPlanChange(
   seen: Plan | null,
@@ -697,15 +698,21 @@ export async function applyCoachPlanChange(
     const weights = await repo.listWeights().catch(() => []);
     const now = latestWeightKg(weights, profile) ?? undefined;
     const direction = deriveDirection(now, gw);
+    // Any goal under the weight now, a little under too: `direction` calls that
+    // staying, and it could be asked for again and again.
+    const lower = now != null && gw < Math.round(now * 10) / 10;
+    const gated = (plan.safety != null && requiresLoggingOnly(plan.safety)) || saysPregnant(plan);
     const told = change.heightCm != null && change.heightCm >= 90 && change.heightCm <= 250;
     const heightCm = told ? change.heightCm : isGiven(profile, "heightCm") ? profile!.heightCm : undefined;
     if (!profile || isAssumedWeight(weights, profile)) {
       notDone.push("There is no weight for you yet to set a goal against.");
-    } else if (rulesOutWeightLoss({ direction, heightCm, weightKg: now, goalWeightKg: gw })) {
+    } else if (lower && gated) {
+      notDone.push(GATED_LOSS_LINE);
+    } else if (lower && rulesOutWeightLoss({ direction: "lose", heightCm, weightKg: now, goalWeightKg: gw })) {
       notDone.push(LOW_WEIGHT_LINE);
     } else if (profile.goalWeightKg === gw) {
       notDone.push(`Your goal weight is already ${fmtWeight(gw, profile.units)}.`);
-    } else if (direction === "lose" && heightCm == null) {
+    } else if (lower && heightCm == null) {
       notDone.push("A goal to lose weight needs your height first. Tell the coach how tall you are.");
     } else {
       nextProfile = { ...profile, goalWeightKg: gw, direction };

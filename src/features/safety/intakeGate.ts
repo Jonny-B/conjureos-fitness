@@ -9,6 +9,7 @@
  */
 
 import type { GoalDirection, Plan, PlanMode, SafetyIntake } from "../../types";
+import { bmi } from "../goals";
 
 /**
  * True when the intake forces logging-only. Under-18, pregnancy, and cardiac
@@ -44,12 +45,16 @@ const LOWEST_HEALTHY_BMI = 18.5;
 export const LOW_WEIGHT_LINE =
   "That weight is below the healthy range for your height. Talk to a doctor or dietitian first.";
 
-/** Whether a weight is below the healthy range for a height. False while either
- *  is unknown. Weights are kept to 0.01 kg, so one that rounds to the lowest
- *  healthy weight is healthy. */
+/** Said when the safety answers leave no room for a goal to lose weight. */
+export const GATED_LOSS_LINE =
+  "With the safety answers in your plan, no goal to lose weight is set here. Talk to a doctor or dietitian first.";
+
+/** Whether a weight is below the healthy range for a height, by the BMI as the
+ *  app shows it: nobody is told that 18.5 is too low. False while either is
+ *  unknown. */
 export function belowHealthyWeight(weightKg: number | undefined, heightCm: number | undefined): boolean {
   if (weightKg == null || heightCm == null || heightCm <= 0) return false;
-  return weightKg < LOWEST_HEALTHY_BMI * (heightCm / 100) ** 2 - 0.005;
+  return bmi({ heightCm, weightKg }) < LOWEST_HEALTHY_BMI;
 }
 
 /** What the weight gate looks at. */
