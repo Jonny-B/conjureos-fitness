@@ -224,6 +224,28 @@ describe("a new plan, with the answers given on another device (merge review 2, 
     expect(box("A heart condition").checked).toBe(false);
   });
 
+  it("opens from Home without those deleted there since it was last opened, and with new ones (merge review 3, nit 2)", async () => {
+    const fromHome = async () => {
+      await tap("Home");
+      await tap("personalize your goals");
+      await tap("I understand");
+      await tap("Continue");
+    };
+    await tap("Plan");
+    changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
+    await tap("Build your plan");
+    await tap("Close");
+    changedThere((s) => (clearOne(s, Date.now(), "plan"), clearOne(s, Date.now(), "profile")));
+    await comeBack();
+    await fromHome();
+    expect(box("Pregnant").checked).toBe(false);
+    await tap("Close");
+    // Not looked at yet when Start is tapped.
+    changedThere((s) => Object.assign(s, { plan: { ...planOf("q"), safety: { ...YES, answeredAt: new Date().toISOString() } }, profile }));
+    await fromHome();
+    expect(box("Pregnant").checked).toBe(true);
+  });
+
   it("keeps what its boxes read when everything was deleted there while it was open (merge review 3, nit 1)", async () => {
     changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
     await comeBack();

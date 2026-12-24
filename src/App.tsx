@@ -625,7 +625,7 @@ export function App() {
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
-      <PlanBanner onOpen={() => setPlanWizardOpen(true)} onDismiss={() => setPlanBannerDismissed(true)} />
+      <PlanBanner onOpen={() => void startNewPlan()} onDismiss={() => setPlanBannerDismissed(true)} />
     ) : null;
 
   // Evening-only, banner-only (no notifications by design): nudge a coach
