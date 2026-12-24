@@ -6,7 +6,7 @@
  *   missing                     not answered
  *   null                        withdrawn
  *   { refusedAt }               refused
- *   { acceptedAt, version: 1 }  agreed
+ *   { acceptedAt, version: 2 }  agreed
  *   anything else               unknown, never agreed
  *
  * The host is told a withdrawal or a refusal before the file is written, and
@@ -30,6 +30,7 @@ let failWrites = false;
 let heldWrites: Promise<void> | null = null;
 
 vi.mock("../bridge/vfs", () => ({
+  readText: async (path: string) => files.get(path) ?? null,
   readJson: async <T,>(path: string, fallback: T): Promise<T> => {
     const raw = files.get(path);
     if (raw === undefined) return fallback;
@@ -47,7 +48,7 @@ vi.mock("../bridge/vfs", () => ({
 }));
 
 const HEALTH = "health-consent.json";
-const healthAgreed = JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: 1 });
+const healthAgreed = JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: 2 });
 
 beforeEach(() => {
   reports.length = 0;
@@ -73,7 +74,7 @@ describe("the Chat agreement file", () => {
   it("is chat-consent.json at version 1", async () => {
     const c = await freshSession();
     expect(c.CHAT_CONSENT_FILE).toBe("chat-consent.json");
-    expect(c.CHAT_CONSENT_VERSION).toBe(1);
+    expect(c.CHAT_CONSENT_VERSION).toBe(2);
   });
 
   it("reads each shape the way ConjureOS does", async () => {
@@ -83,17 +84,17 @@ describe("the Chat agreement file", () => {
     expect(await c.chatAgreementState()).toBe("withdrawn");
     files.set(FILE, JSON.stringify({ refusedAt: "2026-11-01T00:00:00Z" }));
     expect(await c.chatAgreementState()).toBe("refused");
-    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 }));
+    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 }));
     expect(await c.chatAgreementState()).toBe("agreed");
   });
 
   it("never reads anything else as agreed", async () => {
     const c = await freshSession();
     for (const raw of [
-      JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 }),
+      JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 3 }),
       JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z" }),
-      JSON.stringify({ acceptedAt: 5, version: 1 }),
-      JSON.stringify({ version: 1 }),
+      JSON.stringify({ acceptedAt: 5, version: 2 }),
+      JSON.stringify({ version: 2 }),
       JSON.stringify("agreed"),
       JSON.stringify(true),
       JSON.stringify([]),
@@ -107,10 +108,17 @@ describe("the Chat agreement file", () => {
     expect(await c.chatAgreedOnFile()).toBeUndefined();
   });
 
+  it("asks again for an agreement to an older wording", async () => {
+    const c = await freshSession();
+    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 }));
+    expect(await c.chatAgreementState()).toBe("not_answered");
+    expect(await c.chatAgreedOnFile()).toBeUndefined();
+  });
+
   it("gives the agreement's date only while the file holds an agreement", async () => {
     const c = await freshSession();
     expect(await c.chatAgreedOnFile()).toBeUndefined();
-    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 }));
+    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 }));
     expect(await c.chatAgreedOnFile()).toBe("2026-11-01T00:00:00Z");
     // Another device withdraws: the file changes, and the next read says so.
     files.set(FILE, "null");
@@ -119,12 +127,12 @@ describe("the Chat agreement file", () => {
 });
 
 describe("Allow", () => {
-  it("writes { acceptedAt, version: 1 } and reports agreed after the write", async () => {
+  it("writes { acceptedAt, version: 2 } and reports agreed after the write", async () => {
     const c = await freshSession();
     expect(await c.recordChatAgreement()).toBe(true);
     const saved = stored() as { acceptedAt: unknown; version: unknown };
     expect(typeof saved.acceptedAt).toBe("string");
-    expect(saved.version).toBe(1);
+    expect(saved.version).toBe(2);
     expect(Object.keys(saved).sort()).toEqual(["acceptedAt", "version"]);
     expect(reports.map((r) => r.state)).toEqual(["agreed"]);
     expect(reports[0]?.fileAtReport).not.toBeNull();
@@ -178,14 +186,14 @@ describe("Don't allow", () => {
     const saved = stored() as { refusedAt: unknown };
     expect(typeof saved.refusedAt).toBe("string");
     // ConjureOS reads a refusal only with its version; without one it reads unknown and asks again.
-    expect((saved as { version?: unknown }).version).toBe(1);
+    expect((saved as { version?: unknown }).version).toBe(2);
     expect(Object.keys(saved).sort()).toEqual(["refusedAt", "version"]);
     expect(await c.chatAgreementState()).toBe("refused");
   });
 
   it("holds for the session even when the write fails", async () => {
     const c = await freshSession();
-    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 }));
+    files.set(FILE, JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 }));
     failWrites = true;
     expect(await c.refuseChatAgreement()).toBe(false);
     expect(reports.map((r) => r.state)).toEqual(["refused"]);

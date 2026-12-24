@@ -44,6 +44,7 @@ const releaseWakeLock = vi.fn();
 
 vi.mock("./bridge/actions", () => ({ registerActions: async () => {} }));
 vi.mock("./features/healthConsent", () => ({
+  agreementBefore: () => "none",
   loadHealthConsent: async () => true,
   recordHealthConsent: async () => {
     withdrawn = false;

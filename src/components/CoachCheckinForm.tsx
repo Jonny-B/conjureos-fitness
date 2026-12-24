@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { CoachAnswer, CoachQuestion } from "../features/coach/model";
+import { detectStopSymptom, inCrisis } from "../features/safety/symptomKeywords";
+import { StopNotice } from "./StopNotice";
 
 /**
  * The shared check-in form — renders the coach's picked questions (1–5 scale
  * chips or a text box) and collects CoachAnswers. Used by both the post-workout
  * reflect step and the end-of-day check-in sheet; every question is optional so
- * "Send" always works (unanswered questions are simply omitted).
+ * "Send" always works (unanswered questions are simply omitted). Red-flag
+ * symptoms in what they typed stop here first, before anything is sent.
  */
 export function CoachCheckinForm({
   questions,
@@ -13,15 +16,19 @@ export function CoachCheckinForm({
   submitLabel = "Send to coach",
   onSubmit,
   onSkip,
+  pregnant = false,
 }: {
   questions: CoachQuestion[];
   busy: boolean;
   submitLabel?: string;
   onSubmit: (answers: CoachAnswer[]) => void;
   onSkip: () => void;
+  /** Their plan says so (features/safety/symptomKeywords.ts). */
+  pregnant?: boolean;
 }) {
   const [scales, setScales] = useState<Record<string, number>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
+  const [stopped, setStopped] = useState<"stop" | "crisis" | null>(null);
 
   const collect = (): CoachAnswer[] => {
     const answers: CoachAnswer[] = [];
@@ -42,6 +49,14 @@ export function CoachCheckinForm({
     q.kind === "scale" ? scales[q.id] != null : Boolean(texts[q.id]?.trim()),
   );
 
+  const submit = () => {
+    const answers = collect();
+    const written = answers.filter((a) => a.scale == null);
+    if (written.some((a) => inCrisis(a.value))) setStopped("crisis");
+    else if (written.some((a) => detectStopSymptom(a.value, a.question, pregnant))) setStopped("stop");
+    else onSubmit(answers);
+  };
+
   return (
     <div className="checkin-form">
       {questions.map((q) => (
@@ -50,11 +65,12 @@ export function CoachCheckinForm({
           {q.kind === "scale" ? (
             <div className="checkin-scale">
               <span className="checkin-scale-label">{q.low}</span>
-              <div className="chip-row">
+              <div className="chip-row" role="group" aria-label={q.text}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
                     key={n}
                     className={`chip${scales[q.id] === n ? " active" : ""}`}
+                    aria-pressed={scales[q.id] === n}
                     onClick={() => setScales((prev) => ({ ...prev, [q.id]: n }))}
                   >
                     {n}
@@ -75,14 +91,25 @@ export function CoachCheckinForm({
         </div>
       ))}
 
-      <div className="wizard-nav">
-        <button className="btn" onClick={onSkip} disabled={busy}>
-          Skip
-        </button>
-        <button className="btn primary" onClick={() => onSubmit(collect())} disabled={busy || !answered}>
-          {busy ? "Sending…" : submitLabel}
-        </button>
-      </div>
+      {stopped ? (
+        <StopNotice
+          crisis={stopped === "crisis"}
+          onBack={() => setStopped(null)}
+          onContinue={() => {
+            setStopped(null);
+            onSubmit(collect());
+          }}
+        />
+      ) : (
+        <div className="wizard-nav">
+          <button className="btn" onClick={onSkip} disabled={busy}>
+            Skip
+          </button>
+          <button className="btn primary" onClick={submit} disabled={busy || !answered}>
+            {busy ? "Sending…" : submitLabel}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,12 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExerciseActual, Plan, Profile, Workout, WorkoutSession } from "../types";
-import { buildSteps, newCardioSession, newSessionFrom, type PlayerStep } from "../features/workouts";
+import { buildSteps, newCardioSession, newSessionFrom } from "../features/workouts";
+import {
+  catchUp,
+  clockMs,
+  countdownSec,
+  doneStep,
+  isRepStep,
+  newPlayer,
+  pausePlayer,
+  resetStopwatch,
+  restorePlayer,
+  runPlayer,
+  setsDone,
+  skipStep,
+  startStopwatch,
+  stepMs,
+  stopwatchRunning,
+  type PlayerState,
+  type SetEntry,
+} from "../features/player";
+import {
+  STOPWATCH,
+  clearUnfinished,
+  saveUnfinished,
+  sessionIdFor,
+  whatIsDone,
+  type Stage,
+  type Unfinished,
+} from "../features/unfinished";
+import { fasterWins, timedTests } from "../features/plan/program";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
 import { recordSessionAndAdapt } from "../features/plan/planService";
 import { lastSetFor } from "../features/workoutHistory";
 import { getRepository } from "../data/repository";
 import { ProgressRing } from "../components/rings";
-import { SetRecorder, type SetEntry } from "../components/SetRecorder";
+import { SetRecorder } from "../components/SetRecorder";
+import { AskFirst } from "../components/AskFirst";
 import { ExplainerDropdown } from "../components/ExplainerDropdown";
 import { CardioPlayer } from "./CardioPlayer";
 import { WorkoutSummary } from "./WorkoutSummary";
@@ -16,6 +46,10 @@ import { BurnEstimate } from "./BurnEstimate";
 import { HoldButton } from "../components/HoldButton";
 import { ChevronLeft } from "../components/icons";
 import { fmtClock } from "../features/units";
+import { useKeepCopy } from "../hooks/useKeepCopy";
+import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
+import { useWakeLock } from "../hooks/useWakeLock";
+import { useDialog } from "../hooks/useDialog";
 
 // Shared workout helpers — used by both the Workouts library and the Plan tab's
 // program section, so they live with the runner that all workouts flow through.
@@ -33,19 +67,19 @@ export function metaLine(w: Workout): string {
 }
 
 type RunnerView =
+  | Stage
   | { screen: "overview" }
-  | { screen: "player" }
-  | { screen: "cardio" }
-  | { screen: "summary"; byExercise: ExerciseActual[]; elapsedSec: number }
-  | { screen: "burn"; session: WorkoutSession }
+  | { screen: "player"; player?: undefined }
+  | { screen: "cardio"; track?: undefined }
   | { screen: "reflect"; session: WorkoutSession };
 
 /**
  * Runs a single workout end-to-end: overview splash → guided player (strength or
  * cardio) → summary → coach reflection, persisting the session and running the
- * adaptive loop on the way out. Both the Workouts library and the Plan tab's
- * program section mount this to actually run a workout; when the flow ends (or
- * the user backs out of the splash) it calls `onExit` to return to the list.
+ * adaptive loop on the way out. The app mounts this for a workout picked in the
+ * Workouts library or the Plan tab and keeps it mounted behind the other tabs
+ * (`shown` false) until it calls `onExit`. What is in progress is saved as it
+ * goes (features/unfinished), and `saved` picks it up again.
  */
 export function WorkoutRunner({
   workout,
@@ -59,6 +93,9 @@ export function WorkoutRunner({
   onPlanChange,
   onExit,
   onEditWorkouts,
+  onEditPlan,
+  saved,
+  shown = true,
 }: {
   workout: Workout;
   /** The plan ProgramWorkout being run — finishing checks it off in its group. */
@@ -73,32 +110,73 @@ export function WorkoutRunner({
   onPlanChange: (plan: Plan | null) => void;
   onExit: () => void;
   onEditWorkouts?: () => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan?: () => void;
+  /** The unfinished workout to pick up. */
+  saved?: Unfinished;
+  /** False while another tab covers it. */
+  shown?: boolean;
 }) {
-  const [view, setView] = useState<RunnerView>({ screen: "overview" });
+  const [view, setView] = useState<RunnerView>(() => saved?.stage ?? { screen: "overview" });
+  useNoDoubleTap(view.screen);
+  const startedAtRef = useRef(saved?.startedAt ?? 0);
+  const timedRef = useRef(saved?.timed ?? []);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => void (aliveRef.current = false);
+  }, []);
+
+  const keep = (stage: Stage) =>
+    saveUnfinished({
+      v: 1,
+      run: { workout, programWorkoutId, benchmarkId, benchmarkIds, isBenchmark, fromPlan },
+      timed: timedRef.current,
+      startedAt: startedAtRef.current,
+      stage,
+    });
+  const discard = () => {
+    clearUnfinished(startedAtRef.current);
+    onExit();
+  };
+  useKeepCopy(
+    view.screen === "summary" || view.screen === "burn" ? view.screen : null,
+    () => {
+      if (view.screen === "summary" || view.screen === "burn") keep(view);
+    },
+    !shown,
+  );
 
   // Persist a finished session and run the adaptive loop via the plan service
-  // (benchmark fold-in + group check-off + periodic AI adaptation), then hand
-  // the new plan back up.
+  // (benchmark fold-in + group check-off, handed up at once; then the periodic
+  // AI adaptation), then hand the new plan back up.
   const saveSession = useCallback(
     async (session: WorkoutSession) => {
-      const next = await recordSessionAndAdapt(plan, session, { programWorkoutId });
+      const next = await recordSessionAndAdapt(plan, session, { programWorkoutId, onSaved: onPlanChange });
       onPlanChange(next);
     },
     [plan, onPlanChange, programWorkoutId],
   );
 
-  const begin = () => setView({ screen: isCardio(workout) ? "cardio" : "player" });
+  const tests = benchmarkIds ?? (benchmarkId ? [benchmarkId] : []);
+  const begin = () => {
+    startedAtRef.current = Date.now();
+    timedRef.current = timedTests(plan?.program, tests);
+    setView(isCardio(workout) ? { screen: "cardio" } : { screen: "player" });
+  };
 
   if (view.screen === "cardio") {
     return (
       <CardioPlayer
         workout={workout}
         units={units}
+        saved={view.track}
+        onKeep={(track) => keep({ screen: "cardio", track })}
         onFinish={(cardio) => {
           const session = newCardioSession(workout, cardio, benchmarkId, benchmarkIds);
-          setView({ screen: "burn", session });
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
-        onCancel={onExit}
+        onCancel={discard}
       />
     );
   }
@@ -107,23 +185,35 @@ export function WorkoutRunner({
     return (
       <StrengthPlayer
         workout={workout}
-        onFinish={(byExercise, elapsedSec) => setView({ screen: "summary", byExercise, elapsedSec })}
-        onCancel={onExit}
+        units={units}
+        timed={timedRef.current}
+        faster={fasterWins(plan?.program)}
+        saved={view.player}
+        shown={shown}
+        onKeep={(player) => keep({ screen: "player", player })}
+        onFinish={(byExercise, elapsedSec) =>
+          setView({ screen: "summary", byExercise, elapsedSec, endedAt: Date.now() })
+        }
+        onCancel={discard}
       />
     );
   }
 
   if (view.screen === "summary") {
-    const { byExercise, elapsedSec } = view;
+    const { byExercise, elapsedSec, endedAt } = view;
     return (
       <WorkoutSummary
         workout={workout}
         byExercise={byExercise}
+        units={units}
+        faster={fasterWins(plan?.program)}
+        benchmarkIds={tests}
+        onChange={(sets) => setView({ ...view, byExercise: sets })}
         onContinue={() => {
-          const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec);
-          setView({ screen: "burn", session });
+          const session = newSessionFrom(workout, byExercise, benchmarkId, benchmarkIds, elapsedSec, endedAt);
+          setView({ screen: "burn", session: { ...session, id: sessionIdFor(startedAtRef.current) } });
         }}
-        onDiscard={onExit}
+        onDiscard={discard}
       />
     );
   }
@@ -132,8 +222,16 @@ export function WorkoutRunner({
   // runs here, behind the hold-to-finish's busy state) and go to reflection.
   if (view.screen === "burn") {
     const commit = async (session: WorkoutSession) => {
-      await saveSession(session);
-      setView({ screen: "reflect", session });
+      keep({ screen: "burn", session, saving: true });
+      try {
+        await saveSession(session);
+      } catch (err) {
+        keep({ screen: "burn", session }); // still to be saved
+        throw err;
+      }
+      // Left while it was saving: there may be another workout in progress.
+      clearUnfinished(startedAtRef.current);
+      if (aliveRef.current) setView({ screen: "reflect", session });
     };
     return (
       <BurnEstimate
@@ -146,12 +244,13 @@ export function WorkoutRunner({
   }
 
   if (view.screen === "reflect") {
-    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} />;
+    return <CoachReflect session={view.session} onDone={onExit} onPlanChange={onPlanChange} onEditPlan={onEditPlan} />;
   }
 
   return (
     <WorkoutOverview
       workout={workout}
+      units={units}
       isBenchmark={isBenchmark}
       onBack={onExit}
       onStart={begin}
@@ -162,45 +261,52 @@ export function WorkoutRunner({
 
 // ── Guided strength player: timers, rest, per-set recording ──────────────
 
-interface ActualBucket extends ExerciseActual {
-  order: number;
-}
+/** A countdown that ran out longer ago than this, with the phone asleep, is
+ *  not worth a beep on return. */
+const BEEP_LATE_MS = 3000;
+
+/** Rests end and countdowns start by themselves: this far in, nobody has. */
+const BARELY_BEGUN_MS = 5000;
 
 function StrengthPlayer({
   workout,
+  units,
+  timed,
+  faster,
+  saved,
+  shown,
+  onKeep,
   onFinish,
   onCancel,
 }: {
   workout: Workout;
+  units: Profile["units"];
+  timed: string[];
+  /** The exercises whose shortest time is the record. */
+  faster: string[];
+  saved?: PlayerState;
+  shown: boolean;
+  onKeep: (player: PlayerState) => void;
   onFinish: (byExercise: ExerciseActual[], elapsedSec: number) => void;
   onCancel: () => void;
 }) {
-  const stepsRef = useRef<PlayerStep[]>(buildSteps(workout));
-  const steps = stepsRef.current;
-  // Wall-clock workout start, for the calorie estimate (per-set times exclude
-  // rest/transitions, so we track the whole session length here).
-  const startedAtRef = useRef<number>(Date.now());
-
-  const [index, setIndex] = useState(0);
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  const [running, setRunning] = useState(true);
+  const [steps] = useState(() => buildSteps(workout, timed));
+  const [player, setPlayer] = useState(() =>
+    saved ? restorePlayer(saved, steps, Date.now()) : newPlayer(steps, Date.now()),
+  );
+  const playerRef = useRef(player);
   // Global pause: an overlay that stops timers and offers Resume or a
   // deliberate hold-to-finish (so a stray tap can't end the workout).
   const [paused, setPaused] = useState(false);
+  const [asking, setAsking] = useState(false);
+  // What would throw away the time on a running stopwatch, while it asks.
+  const [losing, setLosing] = useState<"skip" | "reset" | null>(null);
+  // A test for speed that Hold to finish cut short: done, or given up?
+  const [cutShort, setCutShort] = useState(false);
+  // The Pause beside a countdown.
+  const [held, setHeld] = useState(false);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [entry, setEntry] = useState<SetEntry>({});
-  const step = steps[index];
-
   const beep = useBeep();
-
-  const actualsRef = useRef<Map<string, ActualBucket>>(new Map());
-  const recordedRef = useRef<Set<number>>(new Set());
-  const stepStartRef = useRef<string>(new Date().toISOString());
-  const indexRef = useRef(0);
-  const entryRef = useRef<SetEntry>({});
-  useEffect(() => {
-    entryRef.current = entry;
-  }, [entry]);
 
   // Load prior sessions once, for "last time" + overload suggestions.
   useEffect(() => {
@@ -214,103 +320,106 @@ function StrengthPlayer({
     };
   }, []);
 
-  const isRepStep = (s: PlayerStep | undefined): s is Extract<PlayerStep, { kind: "work" }> =>
-    s?.kind === "work" && s.durationSec == null;
-
-  // Record the currently-active work step from the entered values (rep/weighted)
-  // or the prescribed duration (timed). Idempotent per step index.
-  const recordCurrent = useCallback(() => {
-    const i = indexRef.current;
-    const s = steps[i];
-    if (!s || s.kind !== "work" || recordedRef.current.has(i)) return;
-    recordedRef.current.add(i);
-    const key = normalizeExerciseKey(s.exerciseName);
-    const bucket =
-      actualsRef.current.get(key) ??
-      { exerciseKey: key, name: s.exerciseName, sets: [], order: s.exerciseIndex };
-    const timed = s.durationSec != null;
-    const e = entryRef.current;
-    bucket.sets.push({
-      reps: timed ? undefined : e.reps ?? s.reps ?? undefined,
-      weightKg: timed ? undefined : e.weightKg ?? s.weightKg,
-      durationSec: timed ? s.durationSec ?? undefined : undefined,
-      rpe: e.rpe,
-      startedAt: stepStartRef.current,
-      completedAt: new Date().toISOString(),
-    });
-    actualsRef.current.set(key, bucket);
-  }, [steps]);
-
-  const buildByExercise = (): ExerciseActual[] =>
-    [...actualsRef.current.values()]
-      .sort((a, b) => a.order - b.order)
-      .map((e) => ({ exerciseKey: e.exerciseKey, name: e.name, sets: e.sets }));
-
-  const advance = useCallback(() => {
-    recordCurrent();
-    setIndex((i) => {
-      const next = i + 1;
-      return next >= steps.length ? i : next;
-    });
-  }, [recordCurrent, steps.length]);
-
-  const finish = useCallback(() => {
-    recordCurrent();
-    const by = buildByExercise();
-    const elapsedSec = Math.round((Date.now() - startedAtRef.current) / 1000);
+  const finish = (keepTime = true) => {
+    const now = Date.now();
+    let end = playerRef.current;
+    const at = steps[end.index];
+    // A timed effort that has run is kept. A rep set waits for its Done, and a
+    // countdown that has only just begun by itself is not an effort.
+    const began = at?.kind === "work" && (at.stopwatch || stepMs(end, now) >= BARELY_BEGUN_MS);
+    if (keepTime && began && !isRepStep(at)) end = doneStep(end, steps, {}, now);
+    const by = setsDone(end, steps);
     if (by.length === 0) onCancel();
-    else onFinish(by, elapsedSec);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordCurrent, onCancel, onFinish]);
+    else onFinish(by, Math.round(clockMs(end, now) / 1000));
+  };
+  const put = (next: PlayerState) => {
+    playerRef.current = next;
+    if (next.index >= steps.length) finish();
+    else setPlayer(next);
+  };
+  const putRef = useRef(put);
+  putRef.current = put;
 
-  // Initialize each step: countdown for timed/rest, prefill the recorder for
-  // rep sets from the prescription then last time.
+  // Another tab stops everything but a stopwatch: that person is out running.
+  const going = !paused && !held && (shown || stopwatchRunning(player, steps));
   useEffect(() => {
-    if (!step) return;
-    indexRef.current = index;
-    stepStartRef.current = new Date().toISOString();
-    if (step.kind === "rest") setSecondsLeft(step.durationSec);
-    else if (step.durationSec != null) setSecondsLeft(step.durationSec);
-    else setSecondsLeft(null);
-    setRunning(true);
-    if (isRepStep(step)) {
-      const last = lastSetFor(sessions, normalizeExerciseKey(step.exerciseName));
-      setEntry({
-        reps: step.reps ?? last?.reps ?? undefined,
-        weightKg: step.weightKg ?? last?.weightKg ?? undefined,
-      });
-    } else {
-      setEntry({});
-    }
-  }, [index, step, sessions]);
+    const now = Date.now();
+    putRef.current(going ? runPlayer(playerRef.current, now) : pausePlayer(playerRef.current, now));
+    if (!going) return;
+    const tick = () => {
+      const { state, ended } = catchUp(playerRef.current, steps, Date.now());
+      if (ended && ended.lateMs <= BEEP_LATE_MS) beep(ended.kind === "rest" ? "high" : "low");
+      putRef.current(state);
+    };
+    const id = window.setInterval(tick, 250);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [going, steps, beep]);
+  useWakeLock(going);
+  useKeepCopy(`${player.index} ${player.stepAt} ${going}`, () => onKeep(playerRef.current), !going);
+  useNoDoubleTap(`${player.index} ${stopwatchRunning(player, steps)} ${held} ${paused} ${asking} ${losing} ${cutShort}`);
 
-  // 1 Hz countdown tick for timed work + rest.
+  const step = steps[player.index];
+  const dur = countdownSec(step);
+  const spent = stepMs(player, Date.now()) / 1000;
+  const left = dur == null ? null : Math.min(dur, Math.max(0, Math.ceil(dur - spent)));
   useEffect(() => {
-    if (!running || secondsLeft == null) return;
-    if (secondsLeft <= 0) {
-      beep(step?.kind === "rest" ? "high" : "low");
-      advance();
-      return;
-    }
-    if (secondsLeft <= 3) beep("tick");
-    const t = setTimeout(() => setSecondsLeft((s) => (s == null ? s : s - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [running, secondsLeft, advance, beep, step?.kind]);
+    if (going && left != null && left > 0 && left <= 3) beep("tick");
+  }, [going, left, beep]);
 
   if (!step) return null;
 
-  const isLast = index === steps.length - 1;
+  const last = step.kind === "work" ? lastSetFor(sessions, normalizeExerciseKey(step.exerciseName)) : undefined;
+  const entry: SetEntry =
+    step.kind === "work"
+      ? {
+          reps: step.reps ?? last?.reps ?? undefined,
+          weightKg: step.weightKg ?? last?.weightKg ?? undefined,
+          ...player.entry,
+        }
+      : {};
+  const done = () => {
+    setHeld(false);
+    put(doneStep(player, steps, entry, Date.now()));
+  };
+  const skip = () => {
+    setHeld(false);
+    put(skipStep(player, steps, Date.now()));
+  };
+
+  const isLast = player.index === steps.length - 1;
   const totalWork = steps.filter((s) => s.kind === "work").length;
-  const workDone = steps.slice(0, index + 1).filter((s) => s.kind === "work").length;
-  const dur = step.durationSec ?? null;
-  const ringPct = dur != null && dur > 0 ? ((dur - (secondsLeft ?? dur)) / dur) * 100 : 100;
+  const workDone = steps.slice(0, player.index + 1).filter((s) => s.kind === "work").length;
+  const ringPct = dur ? Math.min(100, (spent / dur) * 100) : 100;
+  const watch = step.kind === "work" && step.stopwatch;
+  const watching = stopwatchRunning(player, steps);
+  const isFaster = step.kind === "work" && faster.includes(normalizeExerciseKey(step.exerciseName));
 
   const frameTone = step.kind === "rest" ? "rest" : isRepStep(step) ? "reps" : "timed";
+  const pauseButton = (
+    <button className="btn" onClick={() => setHeld((h) => !h)}>
+      {held ? "Resume" : "Pause"}
+    </button>
+  );
+  const skipButton = (
+    <button className="btn" onClick={() => (watching ? setLosing("skip") : skip())}>
+      Skip
+    </button>
+  );
+  const doneButton = (label: string) => (
+    <button className="btn primary" onClick={done}>
+      {isLast ? "Finish" : label}
+    </button>
+  );
+  const setsToLose = whatIsDone({ screen: "player", player }, units) ?? (watching ? STOPWATCH : null);
 
   return (
     <div className={`player ${step.kind} ${frameTone}`}>
       <div className="player-top">
-        <button className="link-btn back-link" onClick={() => { setPaused(true); setRunning(false); }}>
+        <button className="link-btn back-link" onClick={() => setPaused(true)}>
           <ChevronLeft size={16} /> Pause
         </button>
         <span className="player-progress">
@@ -318,22 +427,51 @@ function StrengthPlayer({
         </span>
       </div>
 
-      {paused && (
-        <div className="pause-overlay" role="dialog" aria-label="Workout paused">
-          <div className="pause-card">
-            <h2>Paused</h2>
-            <button
-              className="btn primary block"
-              onClick={() => { setPaused(false); setRunning(true); }}
-            >
-              Resume
-            </button>
-            <HoldButton label="Hold to finish" className="btn block" onComplete={finish} />
-            <button className="link-btn danger-text" onClick={onCancel}>
-              Discard workout
-            </button>
-          </div>
-        </div>
+      {paused && !asking && !cutShort && (
+        <PauseCard onResume={() => setPaused(false)}>
+          {isRepStep(step) && Object.keys(player.entry).length > 0 && (
+            <p className="muted small">The set you are on is saved when you tap Done set, not by finishing here.</p>
+          )}
+          <HoldButton label="Hold to finish" className="btn block" onComplete={() => (watching && isFaster ? setCutShort(true) : finish())} />
+          <button className="link-btn danger-text" onClick={() => (setsToLose ? setAsking(true) : onCancel())}>
+            Discard workout
+          </button>
+        </PauseCard>
+      )}
+      {asking && (
+        <AskFirst
+          title="Discard this workout?"
+          body={`${setsToLose} will not be saved.`}
+          keep="Keep it"
+          lose="Discard workout"
+          onKeep={() => setAsking(false)}
+          onLose={onCancel}
+        />
+      )}
+      {cutShort && step.kind === "work" && (
+        <AskFirst
+          title={`Save ${fmtClock(Math.floor(spent))} for ${step.exerciseName}?`}
+          body="Save it only if you did all of it. The rest of your workout is kept either way."
+          keep="Save it"
+          lose="Leave it out"
+          onKeep={() => finish()}
+          onLose={() => finish(false)}
+          onCancel={() => setCutShort(false)}
+        />
+      )}
+      {losing && (
+        <AskFirst
+          title={losing === "skip" ? "Skip this one?" : "Reset the stopwatch?"}
+          body={`${fmtClock(Math.floor(spent))} on the stopwatch will not be saved.`}
+          keep="Keep going"
+          lose={losing === "skip" ? "Skip it" : "Reset"}
+          onKeep={() => setLosing(null)}
+          onLose={() => {
+            setLosing(null);
+            if (losing === "skip") skip();
+            else put(resetStopwatch(playerRef.current));
+          }}
+        />
       )}
 
       {step.kind === "work" ? (
@@ -344,17 +482,22 @@ function StrengthPlayer({
             Set {step.setIndex + 1} of {step.setCount}
           </div>
 
-          {step.durationSec != null ? (
-            <ProgressRing pct={ringPct} tone="accent">
-              <div className="timer big">{fmtClock(secondsLeft ?? step.durationSec)}</div>
-            </ProgressRing>
-          ) : (
+          {isRepStep(step) ? (
             <SetRecorder
+              key={player.index}
+              units={units}
               prescribed={{ reps: step.reps, weightKg: step.weightKg, durationSec: step.durationSec }}
-              last={lastSetFor(sessions, normalizeExerciseKey(step.exerciseName))}
+              last={last}
               value={entry}
-              onChange={setEntry}
+              onChange={(next) => put({ ...playerRef.current, entry: next })}
             />
+          ) : (
+            <ProgressRing pct={ringPct} tone="accent">
+              <div className="timer big">{fmtClock(left ?? Math.floor(spent))}</div>
+            </ProgressRing>
+          )}
+          {watch && !watching && (
+            <p className="muted small">Start the stopwatch as you begin, and stop it when you finish.</p>
           )}
 
           {step.notes && <div className="player-notes">{step.notes}</div>}
@@ -364,25 +507,43 @@ function StrengthPlayer({
         <div className="player-body">
           <div className="player-phase">REST</div>
           <ProgressRing pct={ringPct} tone="rest">
-            <div className="timer big rest">{fmtClock(secondsLeft ?? step.durationSec)}</div>
+            <div className="timer big rest">{fmtClock(left ?? step.durationSec)}</div>
           </ProgressRing>
           <div className="player-next">Next: {step.nextExerciseName}</div>
         </div>
       )}
 
       <div className="player-controls">
-        {isRepStep(step) ? (
-          <button className="btn primary block" onClick={isLast ? finish : advance}>
-            {isLast ? "Finish" : "Done set"}
-          </button>
+        {step.kind === "rest" ? (
+          <>
+            {pauseButton}
+            {skipButton}
+          </>
+        ) : isRepStep(step) ? (
+          <>
+            {skipButton}
+            {doneButton("Done set")}
+          </>
+        ) : !watch ? (
+          <>
+            {pauseButton}
+            {skipButton}
+            {doneButton("Done")}
+          </>
+        ) : !watching ? (
+          <>
+            {skipButton}
+            <button className="btn primary" onClick={() => put(startStopwatch(player, Date.now()))}>
+              Start
+            </button>
+          </>
         ) : (
           <>
-            <button className="btn" onClick={() => setRunning((r) => !r)}>
-              {running ? "Pause" : "Resume"}
+            <button className="btn" onClick={() => setLosing("reset")}>
+              Reset
             </button>
-            <button className="btn" onClick={isLast ? finish : advance}>
-              {isLast ? "Finish" : "Skip"}
-            </button>
+            {skipButton}
+            {doneButton("Done")}
           </>
         )}
       </div>
@@ -399,6 +560,8 @@ function useBeep() {
       const Ctor = window.AudioContext ?? (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return;
       const ctx = (ctxRef.current ??= new Ctor());
+      // A phone that slept suspends it.
+      if (ctx.state !== "running") void ctx.resume();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.frequency.value = kind === "high" ? 880 : kind === "low" ? 440 : 660;
@@ -413,4 +576,20 @@ function useBeep() {
       /* audio is best-effort */
     }
   }, []);
+}
+
+/** Over the player while it is paused. Escape goes back to the workout. */
+function PauseCard({ onResume, children }: { onResume: () => void; children: ReactNode }) {
+  const { dialog } = useDialog("Workout paused", onResume);
+  return (
+    <div className="pause-overlay" {...dialog}>
+      <div className="pause-card">
+        <h2>Paused</h2>
+        <button className="btn primary block" onClick={onResume}>
+          Resume
+        </button>
+        {children}
+      </div>
+    </div>
+  );
 }

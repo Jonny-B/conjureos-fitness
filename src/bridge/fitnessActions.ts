@@ -23,6 +23,7 @@
  *   - GPS breadcrumbs. `listWorkouts` gives a run's distance, never its route.
  *   - Deletes and bulk clears. Irreversible, and no caller need outweighs an
  *     agent wiping someone's training history by mistake.
+ *   - Benchmark numbers somebody typed in. They are results, not workouts.
  *   - Wearable-synced sessions in the read actions. Conjure Health reads Apple
  *     Health itself, so listing them here would count those workouts twice.
  *
@@ -42,9 +43,12 @@ import { getRepository } from "../data/repository";
 import { newId } from "../data/id";
 import { shiftDate, todayISO } from "../features/diary";
 import { weekToDate } from "../features/exercise";
-import { sessionMinutes } from "../features/calories";
+import { trainingSessions } from "../features/workoutHistory";
+import { latestWeightKg, sessionMinutes } from "../features/calories";
 import { loadPlan } from "../features/plan/planService";
+import { ruledOutIn } from "../features/plan/refit";
 import { currentGroup, isEvaluationGroup, workoutsInGroup } from "../features/plan/groups";
+import { workoutSurfaceHidden } from "../features/safety/intakeGate";
 import { fmtDistance, fmtSeconds } from "../features/units";
 import { asDate, asNonNegInt, asObject, asPositiveAmount, asString } from "./params";
 
@@ -57,7 +61,7 @@ type Handler = (params?: unknown) => Promise<unknown>;
 
 // ── Shared ───────────────────────────────────────────────────────────
 
-/** Sessions this app recorded: the player, hand entries, and other apps'
+/** Workouts this app recorded: the player, hand entries, and other apps'
  *  logWorkout calls. Wearable syncs are left out (see the header). */
 function isOwnSession(s: WorkoutSession): boolean {
   return s.source !== "healthkit" && s.source !== "health_connect";
@@ -129,8 +133,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 async function bodyweightKg(): Promise<number | undefined> {
   const repo = await getRepository();
+  const weights = await repo.listWeights().catch(() => []);
   const profile = await repo.getProfile().catch(() => null);
-  return profile?.weightKg && profile.weightKg > 0 ? profile.weightKg : undefined;
+  return latestWeightKg(weights, profile) ?? undefined;
 }
 
 /** The person's distance units; metric when unknown. */
@@ -202,9 +207,8 @@ async function listWorkouts(
       ? DEFAULT_LIMIT
       : asPositiveAmount(p.limit, "limit", 1, MAX_LIMIT, true);
 
-  const repo = await getRepository();
   const [sessions, weightKg] = await Promise.all([
-    repo.listWorkoutSessions().catch(() => [] as WorkoutSession[]),
+    trainingSessions(),
     bodyweightKg(),
   ]);
   const workouts = sessions
@@ -258,9 +262,8 @@ async function trainingSummary(raw?: unknown): Promise<TrainingSummary> {
   const days = weekToDate(date);
   const inWeek = new Set(days);
 
-  const repo = await getRepository();
   const [sessions, weightKg, plan, units] = await Promise.all([
-    repo.listWorkoutSessions().catch(() => [] as WorkoutSession[]),
+    trainingSessions(),
     bodyweightKg(),
     loadPlan(),
     unitsPref(),
@@ -276,7 +279,7 @@ async function trainingSummary(raw?: unknown): Promise<TrainingSummary> {
     km += s.cardio?.distanceKm ?? 0;
   }
   const weekStart = days[0]!;
-  const goal = plan?.weeklyExerciseDays ?? 0;
+  const goal = plan?.weeklyExerciseDays ?? plan?.daysPerWeek ?? 0;
   const when = weekStart === weekToDate(todayISO())[0] ? "This week" : `The week of ${weekStart}`;
   const active = goal > 0 ? `${activeDates.length} of ${goal} active days` : plural(activeDates.length, "active day");
   const value = week.length
@@ -308,7 +311,8 @@ export interface NextWorkoutResult {
   message: string;
   /** The same line, under the name every action answers in. */
   value: string;
-  /** Absent when there is no program, or the current group is finished. */
+  /** Absent when there is no program, the current group is finished, or the
+   *  workout waits for the person's OK (features/plan/refit.ts). */
   workout?: {
     id: string;
     name: string;
@@ -334,7 +338,7 @@ function prescription(sets: ExerciseSet[]): string {
     s.durationSec != null
       ? fmtSeconds(s.durationSec)
       : s.reps != null
-        ? `${s.reps} reps${s.weightKg ? ` @ ${s.weightKg} kg` : ""}`
+        ? `${s.reps} reps${s.weightKg ? ` @ ${round2(s.weightKg)} kg` : ""}`
         : "";
   return per ? `${sets.length} × ${per}` : `${sets.length} sets`;
 }
@@ -361,7 +365,14 @@ async function nextWorkoutAnswer(raw?: unknown): Promise<Omit<NextWorkoutResult,
       message: "No training plan yet. Open Conjure Fitness to build one, or pick a workout from its library.",
     };
   }
-  const program = plan.mode === "logging_only" ? undefined : plan.program;
+  if (workoutSurfaceHidden(plan)) {
+    return {
+      hasPlan: true,
+      hasProgram: false,
+      message: "The current plan is for logging only, because of the safety answers in it. Conjure Fitness gives it no workouts.",
+    };
+  }
+  const program = plan.program;
   if (!program || program.workouts.length === 0) {
     return {
       hasPlan: true,
@@ -380,6 +391,14 @@ async function nextWorkoutAnswer(raw?: unknown): Promise<Omit<NextWorkoutResult,
       hasPlan: true,
       hasProgram: true,
       message: `Group ${group} is finished. Open Conjure Fitness to start the next one.`,
+      ...standing,
+    };
+  }
+  if (ruledOutIn(plan)?.waiting.has(next.id)) {
+    return {
+      hasPlan: true,
+      hasProgram: true,
+      message: "The next workout waits for an OK on the Plan tab in Conjure Fitness.",
       ...standing,
     };
   }

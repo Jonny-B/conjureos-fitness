@@ -6,16 +6,19 @@ import { buildDayView } from "../features/diary";
 import { buildCoachContext } from "../features/coach/context";
 import { evaluateCheckin } from "../features/coach/coach";
 import { dayQuestions } from "../features/coach/questions";
-import type { CoachAnswer, CoachContext, CoachQuestion } from "../features/coach/model";
+import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../features/coach/model";
+import { CheckinReply } from "./CheckinReply";
+import { saysPregnant } from "../features/safety/intakeGate";
 import { CoachCheckinForm } from "./CoachCheckinForm";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * End-of-day check-in — banner only (owner decision: no notifications). The
  * banner appears in the evening above the Today tracker until the day is
  * checked in (or dismissed for the session); tapping it opens a sheet with 3–4
  * coach-picked questions from the day's data. Submitting saves the check-in on
- * the day's log, feeds coach memory, and may apply a small plan tweak.
+ * the day's log, feeds coach memory, and may offer a small plan tweak.
  */
 
 /** Evening = 5pm onward; before that the banner stays out of the way. */
@@ -40,13 +43,14 @@ export function DayCheckinBanner({ onOpen, onDismiss }: { onOpen: () => void; on
 /**
  * The end-of-day check-in sheet: 3-4 questions the coach picks from the day's
  * own data. Submitting writes the check-in to the day log, feeds coach memory,
- * and may apply a small plan tweak — which is why it takes `onPlanChange`.
+ * and may offer a small plan tweak — which is why it takes `onPlanChange`.
  */
 export function DayCheckinSheet({
   date,
   onClose,
   onComplete,
   onPlanChange,
+  onEditPlan,
 }: {
   /** The day being checked in (today). */
   date: string;
@@ -54,12 +58,14 @@ export function DayCheckinSheet({
   /** Called once the check-in has been saved (banner should go away). */
   onComplete: () => void;
   onPlanChange: (plan: Plan) => void;
+  /** Edit plan, or a new one when there is none. */
+  onEditPlan: () => void;
 }) {
   const [questions, setQuestions] = useState<CoachQuestion[] | null>(null);
   const [ctx, setCtx] = useState<CoachContext | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reply, setReply] = useState<string | null>(null);
-  const [planNote, setPlanNote] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<CoachOutcome | null>(null);
+  const [sent, setSent] = useState<CoachAnswer[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -87,6 +93,7 @@ export function DayCheckinSheet({
   const submit = async (answers: CoachAnswer[]) => {
     if (!ctx || answers.length === 0) return onClose();
     setBusy(true);
+    setSent(answers);
     try {
       const repo = await getRepository();
       await persist(
@@ -95,12 +102,7 @@ export function DayCheckinSheet({
           checkin: { at: new Date().toISOString(), answers: answers.map((a) => ({ question: a.question, answer: a.value })) },
         }),
       );
-      const outcome = await evaluateCheckin("day", answers, ctx);
-      if (outcome.planUpdate) {
-        onPlanChange(outcome.planUpdate.plan);
-        setPlanNote(outcome.planUpdate.summary);
-      }
-      setReply(outcome.reply);
+      setOutcome(await evaluateCheckin("day", answers, ctx));
       onComplete();
     } catch {
       onClose();
@@ -109,9 +111,10 @@ export function DayCheckinSheet({
     }
   };
 
+  const { layer, dialog } = useDialog("How did your day go?", onClose);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet checkin-sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet checkin-sheet" {...dialog}>
         <header className="sheet-head">
           <h2>How did your day go?</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>
@@ -120,24 +123,28 @@ export function DayCheckinSheet({
         </header>
 
         <div className="sheet-body">
-          {reply != null ? (
-            <>
-              <div className="coach-reply-card">
-                <div className="coach-reply-tag">Your coach</div>
-                <p>{reply}</p>
-                {planNote && <div className="coach-plan-note">✓ Plan updated: {planNote}</div>}
-              </div>
-              <button className="btn primary block" onClick={onClose}>
-                Done
-              </button>
-            </>
+          {outcome ? (
+            <CheckinReply
+              outcome={outcome}
+              answers={sent}
+              plan={ctx?.plan ?? null}
+              onEditPlan={onEditPlan}
+              onPlanChange={onPlanChange}
+              onDone={onClose}
+            />
           ) : questions == null ? (
             <div className="center-fill">
               <div className="spinner" />
               <div className="muted small">Your coach is looking at your day…</div>
             </div>
           ) : (
-            <CoachCheckinForm questions={questions} busy={busy} onSubmit={submit} onSkip={onClose} />
+            <CoachCheckinForm
+              questions={questions}
+              busy={busy}
+              pregnant={saysPregnant(ctx?.plan)}
+              onSubmit={submit}
+              onSkip={onClose}
+            />
           )}
         </div>
       </div>

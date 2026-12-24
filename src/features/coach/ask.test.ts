@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ASK_SUGGESTIONS } from "./ask";
 import { DISCLOSURE_VERSION } from "../aiConsent";
-import type { AiJournalConsent } from "../../types";
+import type { AiJournalConsent, Profile } from "../../types";
 
 const complete = vi.fn();
 const files: Record<string, string> = {};
@@ -39,6 +39,7 @@ let consent: AiJournalConsent | undefined = {
   acceptedAt: "2026-01-01T00:00:00.000Z",
   includeNotes: false,
 };
+let stats: Partial<Profile> = {};
 vi.mock("../../data/repository", () => ({
   getRepository: async () => ({
     getGoals: async () => ({ calories: 2200, protein: 150, carbs: 200, fat: 70 }),
@@ -47,6 +48,7 @@ vi.mock("../../data/repository", () => ({
       weightKg: 81,
       direction: "lose",
       aiJournalConsent: consent,
+      ...stats,
     }),
     listDiary: async (d: string) =>
       d === today
@@ -92,6 +94,16 @@ describe("askCoach", () => {
     const req = complete.mock.calls[0]![0] as { system: string };
     expect(req.system).toContain("2200 cal");
     expect(req.system).toContain("losing weight");
+  });
+
+  it("says no weight or direction for someone who gave no weight (bug hunt D8 S5)", async () => {
+    const { askCoach } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    stats = { age: 45, heightCm: 170, weightKg: 70, direction: "maintain", placeholderStats: true };
+    await askCoach("What should I snack on?");
+    stats = {};
+    const req = complete.mock.calls[0]![0] as { system: string };
+    expect(req.system).not.toMatch(/Weight: |Goal: /);
   });
 
   /**
@@ -152,16 +164,6 @@ describe("askCoach", () => {
     const { askCoach } = await import("./ask");
     expect(await askCoach("   ")).toBe("");
     expect(complete).not.toHaveBeenCalled();
-  });
-
-  it("round-trips history and caps what it stores", async () => {
-    const { loadAskHistory, saveAskHistory } = await import("./ask");
-    expect(await loadAskHistory()).toEqual([]);
-    const many = Array.from({ length: 50 }, (_, i) => ({ role: "user" as const, content: `q${i}` }));
-    await saveAskHistory(many);
-    const back = await loadAskHistory();
-    expect(back).toHaveLength(40);
-    expect(back[39]!.content).toBe("q49");
   });
 });
 

@@ -1,14 +1,32 @@
 import { useEffect, useState } from "react";
-import type { Profile, Workout, WorkoutSession } from "../types";
+import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
 import { getRepository } from "../data/repository";
-import { estimateWorkoutBurn, sessionMinutes, type BurnEstimateResult } from "../features/calories";
+import {
+  estimateWorkoutBurn,
+  isAssumedWeight,
+  latestWeightKg,
+  sessionMinutes,
+  type BurnEstimateResult,
+} from "../features/calories";
+import { fmtWeight } from "../features/units";
 import { NumberField } from "../components/NumberField";
 import { AiEstimateBadge } from "../components/AiEstimateBadge";
 import { HoldButton } from "../components/HoldButton";
 
+/** Where the figure comes from, and what it lacks. */
+function basisLine(weights: WeightEntry[], profile: Profile | null): string {
+  const kg = latestWeightKg(weights, profile);
+  const howTo = "Log yours in Plan, under Trends, for a closer figure.";
+  if (kg == null) return `Calories need your weight. ${howTo}`;
+  const shown = fmtWeight(kg, profile?.units ?? "metric");
+  return isAssumedWeight(weights, profile)
+    ? `Calories need your weight, so this uses an average of ${shown}. ${howTo}`
+    : `This is an estimate from your workout and your weight, ${shown}.`;
+}
+
 /**
  * Post-workout step: estimate calories burned (local formula → AI fallback),
- * let the user confirm or adjust, then add it to today's calorie ring. Shown
+ * let the user confirm or adjust, then save it with the workout. Shown
  * after the workout finishes, before the coach reflection. `onConfirm` runs the
  * (slow) session save, so the commit is a hold-to-finish with a busy state.
  */
@@ -24,6 +42,7 @@ export function BurnEstimate({
   onSkip: () => Promise<void>;
 }) {
   const [est, setEst] = useState<BurnEstimateResult | null>(null);
+  const [basis, setBasis] = useState("");
   const [kcal, setKcal] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const minutes = Math.round(sessionMinutes(session));
@@ -33,9 +52,12 @@ export function BurnEstimate({
     (async () => {
       const repo = await getRepository();
       const profile: Profile | null = await repo.getProfile().catch(() => null);
-      const result = await estimateWorkoutBurn(session, workout, profile);
+      const weights = await repo.listWeights().catch(() => []);
+      const weightKg = latestWeightKg(weights, profile);
+      const result = await estimateWorkoutBurn(session, workout, profile, weightKg);
       if (alive) {
         setEst(result);
+        setBasis(basisLine(weights, profile));
         setKcal(result.kcal);
       }
     })();
@@ -95,8 +117,7 @@ export function BurnEstimate({
           </label>
 
           <p className="muted small">
-            This is an estimate from your workout and stats — it gets added back into today's
-            calorie budget.
+            {basis} It counts toward today's activity.
           </p>
 
           <div className="wizard-nav burn-actions">

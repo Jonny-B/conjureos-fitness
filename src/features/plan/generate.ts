@@ -20,10 +20,16 @@ import { fmtHeight, kgToLb } from "../units";
 import { movementsExcludedFor } from "../safety/injuryExclusions";
 import type { GeneratedGoal, GeneratedPlan, PlanInput } from "./model";
 import { modeHasWorkouts, modeTracksFood } from "./model";
+import { NUTRITION_ENABLED } from "../flags";
 import { parseProgram } from "./program";
 import { validatePlan, validateProgram } from "./validate";
 import { fallbackPlan, fallbackProgram } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
+
+const NO_FOOD = NUTRITION_ENABLED
+  ? ""
+  : `
+- This app does not track food, drink, sleep or calories: no goal may be about them, "dailyCalorieTarget" is null, and "kind" is never "nutrition".`;
 
 /**
  * Generation is split into TWO calls, not one, on purpose. A single call for
@@ -43,7 +49,8 @@ Rules:
 - "summary" is one encouraging sentence naming what THIS plan will do for their specific goal.
 - "dailyCalorieTarget" is optional — if unsure, use null; the app supplies its own number.
 - 3 to 6 goals, each a short daily/weekly action tied to their goal. Use "nutrition" for food, "workout" for exercise, "habit" for everything else. For a "workout" goal, put the specific movements in "detail".
-- Do NOT include a workout program here — only the fields above. Keep it short.
+- In "logging_only" mode the app gives this person no workouts, for their safety: no goal may be about exercise or training, whatever they asked for. Weighing in, checking in with how they feel, and small daily habits are fine.
+- Do NOT include a workout program here — only the fields above. Keep it short.${NO_FOOD}
 - Respect any HARD SAFETY avoid-list exactly.
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
@@ -62,7 +69,7 @@ Rules:
 - Then give the training workouts — one per training day (match "days per week"), up to 5 more, each a distinct session (push / pull / legs / conditioning), 3-8 exercises, built to move those benchmarks. 1-2 sentence "description" each.
 - Scale HARD to experience: beginner = form + lighter volume; intermediate/advanced = real named lifts, higher volume, progression, weighted movements. An advanced person must never get a beginner bodyweight routine.
 - Sets have reps OR durationSec, plus restSec (metric units: kg, km, seconds). Include a warmup note in the evaluation's first exercise "notes".
-- set lowerIsBetter=true for a timed effort (faster wins).
+- set lowerIsBetter=true when a set distance or amount of work is done for time (faster wins; name the distance or amount in "exercise"), and false when the time itself is what should grow, such as a plank or a jog kept up for as long as possible without stopping (longer wins).
 - Respect the user's equipment and any HARD SAFETY avoid-list exactly.
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
@@ -210,7 +217,7 @@ function parseCore(raw: string): CoreParse {
   const goals: GeneratedGoal[] = [];
   for (const g of rawGoals.slice(0, MAX_GOALS)) {
     const goal = coerceGoal(g);
-    if (goal) goals.push(goal);
+    if (goal && (NUTRITION_ENABLED || goal.kind !== "nutrition")) goals.push(goal);
   }
   if (goals.length === 0) return { plan: null, kind: "no_goals" };
   const summary =
@@ -391,6 +398,7 @@ export function buildPlan(gen: GeneratedPlan, input: PlanInput, liability: Liabi
     // Persist the free-text goal so the plan editor can prefill it and the
     // new-vs-modify diff can tell whether the goal itself changed.
     ...(input.goalText ? { goalText: input.goalText } : {}),
+    ...(input.daysPerWeek && modeHasWorkouts(input.mode) ? { daysPerWeek: input.daysPerWeek } : {}),
     // Attach the adaptive program (W4) when generation produced one and the
     // mode actually prescribes workouts. Food-only plans never carry a program.
     ...(gen.program && modeHasWorkouts(input.mode) ? { program: gen.program } : {}),

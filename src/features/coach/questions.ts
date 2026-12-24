@@ -8,6 +8,7 @@
 import type { WorkoutSession } from "../../types";
 import { isAiAvailable } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
+import { NUTRITION_ENABLED } from "../flags";
 import { detectPRs } from "../workoutHistory";
 import type { CheckinKind, CoachQuestion } from "./model";
 
@@ -57,7 +58,7 @@ export interface WorkoutStats {
  * question bank filters on: effort, grinding, PRs, volume. Pure — takes
  * history explicitly rather than reading it, so it's directly testable.
  */
-export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[]): WorkoutStats {
+export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[], faster: readonly string[]): WorkoutStats {
   const sets = (session.byExercise ?? []).flatMap((e) => e.sets);
   const rpes = sets.map((s) => s.rpe).filter((v): v is number => v != null);
   const slowSets = sets.filter((s) => {
@@ -68,7 +69,7 @@ export function workoutStatsFrom(session: WorkoutSession, prior: WorkoutSession[
     cardio: Boolean(session.cardio),
     avgRpe: rpes.length ? rpes.reduce((a, b) => a + b, 0) / rpes.length : null,
     slowSets,
-    prCount: session.byExercise ? detectPRs(session.byExercise, prior).length : 0,
+    prCount: detectPRs(session, prior, faster).length,
     totalSets: sets.length,
   };
 }
@@ -99,9 +100,9 @@ function workoutCandidates(s: WorkoutStats): CoachQuestion[] {
 function dayCandidates(s: DayStats): CoachQuestion[] {
   const ok = (q: CoachQuestion): boolean => {
     switch (q.id) {
-      case "d_over": return s.calories > s.goal * 1.05 && s.goal > 0;
-      case "d_under": return s.calories > 0 && s.calories < s.goal * 0.6;
-      case "d_nolog": return s.calories === 0;
+      case "d_over": return NUTRITION_ENABLED && s.calories > s.goal * 1.05 && s.goal > 0;
+      case "d_under": return NUTRITION_ENABLED && s.calories > 0 && s.calories < s.goal * 0.6;
+      case "d_nolog": return NUTRITION_ENABLED && s.calories === 0;
       case "d_goals": return s.missedGoals.length > 0;
       default: return true;
     }
@@ -159,8 +160,10 @@ async function pick(
 export async function workoutQuestions(
   session: WorkoutSession,
   prior: WorkoutSession[],
+  /** Exercises (by key) where the shortest time is the record. */
+  faster: readonly string[],
 ): Promise<CoachQuestion[]> {
-  const s = workoutStatsFrom(session, prior);
+  const s = workoutStatsFrom(session, prior, faster);
   const statsLine = s.cardio
     ? `Just finished a cardio session (${session.cardio!.distanceKm.toFixed(2)} km in ${Math.round(session.cardio!.durationSec / 60)} min).`
     : `Just finished a strength session: ${s.totalSets} sets, avg RPE ${s.avgRpe?.toFixed(1) ?? "unrecorded"}, ${s.slowSets} slow sets, ${s.prCount} new PR(s).`;
@@ -169,7 +172,8 @@ export async function workoutQuestions(
 
 /** Questions for the end-of-day check-in. */
 export async function dayQuestions(stats: DayStats): Promise<CoachQuestion[]> {
-  const statsLine = `End of day: ${stats.calories} kcal eaten vs a ${stats.goal} kcal goal; plan goals missed today: ${
+  const food = NUTRITION_ENABLED ? `${stats.calories} kcal eaten vs a ${stats.goal} kcal goal; ` : "";
+  const statsLine = `End of day: ${food}plan goals missed today: ${
     stats.missedGoals.length ? stats.missedGoals.join(", ") : "none"
   }.`;
   return pick("day", statsLine, dayCandidates(stats));

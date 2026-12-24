@@ -33,7 +33,7 @@ import {
   workoutsInGroup,
 } from "./groups";
 import { measureSession, parseProgram, recordBenchmarkResult } from "./program";
-import { __resetRepository } from "../../data/repository";
+import { __resetRepository, getRepository } from "../../data/repository";
 import { recordManualBenchmarkEntry } from "./planService";
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -270,6 +270,16 @@ describe("manual benchmark entry", () => {
     expect(program.benchmarks.find((b) => b.id === "b2")!.baseline).toBe(540);
     expect(program.workouts.find((w) => w.id === "pw-eval")!.completedAt).toBeTruthy();
     expect(isGroupComplete(program, 1)).toBe(true);
+    expect(program.benchmarks[0]!.history).toEqual([{ value: 12, at: program.benchmarks[0]!.measuredAt }]);
+  });
+
+  it("typed-in results are no workout: nothing is saved as one", async () => {
+    const plan = makePlan(makeProgram());
+    await recordManualBenchmarkEntry(plan, "pw-eval", [
+      { benchmarkId: "b1", value: 12 },
+      { benchmarkId: "b2", value: 540 },
+    ]);
+    expect(await (await getRepository()).listWorkoutSessions()).toEqual([]);
   });
 
   it("ignores empty/invalid entries and no-ops when nothing is measurable", async () => {

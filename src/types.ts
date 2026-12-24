@@ -229,6 +229,9 @@ export type GoalDirection = "lose" | "maintain" | "gain";
 /** How much training background the user has — tunes workout difficulty. */
 export type ExperienceLevel = "beginner" | "intermediate" | "advanced";
 
+/** The stats DEFAULT_PROFILE fills in until the person gives theirs. */
+export type BodyStat = "age" | "sex" | "heightCm" | "weightKg";
+
 /**
  * The user's body + activity inputs. Used to derive recommended goals via
  * Mifflin-St Jeor; the user can always override the resulting numbers.
@@ -242,6 +245,9 @@ export interface Profile {
   /** Current weight in kilograms (the goal calc input; weight history is
    *  tracked separately in WeightEntry). */
   weightKg: number;
+  /** True while the weight and height are DEFAULT_PROFILE's and not the
+   *  person's own. Absent on profiles saved before this was kept. */
+  placeholderStats?: boolean;
   activityLevel: ActivityLevel;
   direction: GoalDirection;
   /** Training background — tunes generated workout difficulty. */
@@ -250,6 +256,9 @@ export interface Profile {
   goalWeightKg?: number;
   /** Display unit preference. Storage is always metric. */
   units: "metric" | "imperial";
+  /** Which body stats the person gave. A profile is stored filled in with
+   *  DEFAULT_PROFILE, so 30 or female can be nobody's (features/profile.ts). */
+  given?: BodyStat[];
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;
@@ -315,6 +324,10 @@ export const DEFAULT_PROFILE: Profile = {
   direction: "maintain",
   units: "metric",
 };
+
+/** The safety check answers go with their plan. Conjure Health keeps them, and
+ *  data/mergeStores.ts is the same file there. */
+export const SAFETY_OUTLIVES_PLAN = false;
 
 // ── Weight (scaffolded slice) ────────────────────────────────────────
 
@@ -456,6 +469,13 @@ export interface SafetyIntake {
   injuries: string[];
   /** Self-reported baseline, reuses the profile scale. */
   activityLevel: ActivityLevel;
+  /** When the last of these answers was given. Absent on what older versions
+   *  wrote: the plan's `createdAt` says it. */
+  answeredAt?: string;
+  /** When each of them was given, by question (data/mergeStores.ts, `repliesTo`),
+   *  so that an answer is changed only by a later one to the same question.
+   *  A question that is not here was never answered: its box was left alone. */
+  times?: Record<string, string>;
 }
 
 /**
@@ -495,7 +515,7 @@ export interface BenchmarkPoint {
   value: number;
   /** ISO timestamp. */
   at: string;
-  /** The WorkoutSession this measurement came from. */
+  /** The WorkoutSession this measurement came from. Absent when it was typed in. */
   sessionId?: string;
 }
 
@@ -553,14 +573,18 @@ export interface ProgramWorkout {
 
 /**
  * A structured workout program attached to a Plan (get_fit / both). Additive —
- * absent for eat_better / logging_only and all pre-W4 plans. `analysisCursor`
- * is the session count at the last AI adaptation pass (W5).
+ * absent for eat_better / logging_only and all pre-W4 plans.
  */
 export interface WorkoutProgram {
   workouts: ProgramWorkout[];
   benchmarks: Benchmark[];
-  /** Sessions logged when the adaptation engine last ran (W5). */
+  /** Sessions logged when the adaptation engine last ran. Written for older
+   *  versions of the app; `analyzedAt` is what counts. */
   analysisCursor?: number;
+  /** ISO timestamp of the last adaptation pass. Absent on older plans and until the first pass. */
+  analyzedAt?: string;
+  /** A first benchmark result is saved and the workouts are not sized to it yet. */
+  calibrationDue?: boolean;
   /**
    * The group the user is currently working through (see ProgramWorkout.group).
    * Groups replace "weeks" — no dates, no falling behind: finish the group,
@@ -610,6 +634,18 @@ export interface Plan {
    *  the diary falls back to stored Goals when this is missing. */
   targets?: PlanTargets;
   safety: SafetyIntake;
+  /** The person has looked at `safety` for this plan. Absent on older plans, whose
+   *  answers a change could drop (plan/droppedAnswers.ts). */
+  safetyAsked?: boolean;
+  /** Safety answers a past plan had, or that were told to the coach, that this one has not been asked about yet:
+   *  each answer is kept at once, and the asking goes on from here. */
+  safetyOpen?: Pick<SafetyIntake, "injuries" | "pregnant" | "cardiacFlag"> & {
+    /** Some of it was told to the coach, not had by a past plan. */
+    told?: boolean;
+  };
+  /** When `safetyAsked` or `safetyOpen` last changed. Apart from the time of the
+   *  answers: a question that comes up later takes back no answer. */
+  safetyAskedAt?: string;
   liability: LiabilityAck;
   /** ISO timestamp the plan was created. */
   createdAt: string;
@@ -627,6 +663,9 @@ export interface Plan {
    * Additive; absent on every plan before this shipped.
    */
   weeklyExerciseDays?: number;
+  /** Workout days a week a training plan was built for, as answered in the
+   *  wizard. Additive; absent on plans without workouts and on older ones. */
+  daysPerWeek?: number;
   /** Structured, adaptive workout program (W4). Additive — absent on food-only
    *  and all pre-W4 plans. */
   program?: WorkoutProgram;
@@ -712,8 +751,9 @@ export interface CardioActual {
   source: "gps" | "steps" | "manual";
   /** Per-km split times, seconds. */
   splits?: number[];
-  /** Raw GPS breadcrumb when tracked (t = epoch ms). */
-  track?: { lat: number; lon: number; t: number; accuracy?: number }[];
+  /** The points the distance was measured at (t = epoch ms). `gap` marks the
+   *  first one after a stretch that was not recorded. */
+  track?: { lat: number; lon: number; t: number; accuracy?: number; gap?: true }[];
 }
 
 /**

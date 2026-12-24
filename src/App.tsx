@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Goals, MealType, Plan, Profile } from "./types";
+import type { Goals, MealType, Plan, Profile, SafetyIntake } from "./types";
 import { DEFAULT_GOALS } from "./types";
+import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
+import { tellPlanGone } from "./data/saveFailure";
 import { registerActions } from "./bridge/actions";
 import { onAgreementRequest } from "./bridge/agreement";
 import { HealthConsentGate } from "./components/HealthConsentGate";
 import { ChatConsentSheet } from "./components/ChatConsentSheet";
 import {
+  agreementBefore,
   healthAgreementOnFile,
   healthConsentGranted,
   loadHealthConsent,
@@ -19,16 +22,22 @@ import { CHAT_AGREEMENT_NOT_SAVED } from "./features/chatConsentCopy";
 import { todayISO } from "./features/diary";
 import {
   archivePlan,
+  calibrateIfDue,
   commitNewPlan,
+  latestPlan,
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
+  type CommitContext,
+  type PlanEdit,
   type WizardBody,
 } from "./features/plan/planService";
 import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { workoutSurfaceHidden } from "./features/safety/intakeGate";
+import { injuryFlags } from "./features/workouts";
 import { DayCheckinBanner, DayCheckinSheet, isEvening } from "./components/DayCheckin";
 import { recordPlanStarted } from "./features/coach/memory";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
@@ -52,6 +61,20 @@ import {
 } from "./components/icons";
 import { MEAL_LABELS } from "./types";
 import type { ComponentType } from "react";
+import { AskFirst } from "./components/AskFirst";
+import { UnfinishedCard } from "./components/UnfinishedCard";
+import {
+  UNFINISHED_KEY,
+  clearUnfinished,
+  isLive,
+  readUnfinished,
+  sessionIdFor,
+  wouldBeLost,
+  type Unfinished,
+  type WorkoutRun,
+} from "./features/unfinished";
+import { WorkoutRunner } from "./screens/WorkoutRunner";
+import { useToday } from "./hooks/useToday";
 
 type Tab = "home" | "diary" | "meal" | "add" | "plan" | "journal" | "workouts" | "coach";
 
@@ -79,7 +102,8 @@ function mealForNow(): MealType {
  */
 export function App() {
   const [tab, setTab] = useState<Tab>(START_TAB);
-  const [date, setDate] = useState<string>(todayISO());
+  const today = useToday();
+  const [date, setDate] = useState<string>(today);
   const [goals, setGoals] = useState<Goals>(DEFAULT_GOALS);
   const [profile, setProfile] = useState<Profile | null>(null);
   // v2: the active plan. null → show the "build your plan" banner (no longer a
@@ -114,6 +138,10 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** The safety answers stored when a new plan was started. */
+  const [storedAnswers, setStoredAnswers] = useState<SafetyIntake | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -135,10 +163,121 @@ export function App() {
   const [checkinDismissed, setCheckinDismissed] = useState(false);
   const [checkinOpen, setCheckinOpen] = useState(false);
 
+  // Past midnight: whoever was looking at today still is.
+  const shownToday = useRef(today);
+  useEffect(() => {
+    const was = shownToday.current;
+    if (today === was) return;
+    shownToday.current = today;
+    setDate((d) => (d === was ? today : d));
+    setNonce((n) => n + 1);
+  }, [today]);
+
+  // The workout in the runner, which stays mounted behind the other tabs, and
+  // whether it is on screen.
+  const [run, setRun] = useState<{ id: number; run: WorkoutRun; saved?: Unfinished } | null>(null);
+  const [runnerOpen, setRunnerOpen] = useState(false);
+  // The workout in progress while it is not on screen: left with a tab tap, or
+  // from before the app was closed. Offered as Resume or Discard.
+  const [unfinished, setUnfinished] = useState<Unfinished | null>(null);
+  // Asking before an unfinished workout is thrown away, for `next` or for good.
+  const [discarding, setDiscarding] = useState<{ next?: WorkoutRun } | null>(null);
+
+  const closeRun = useCallback(() => {
+    setRun(null);
+    setRunnerOpen(false);
+    setUnfinished(null);
+    setDiscarding(null);
+    setNonce((n) => n + 1);
+  }, []);
+
+  /** Another tab, or the plan wizard, takes the screen: a workout in progress
+   *  waits behind it, one not started (or already saved) closes. */
+  const leaveRunner = useCallback(() => {
+    if (!runnerOpen) return;
+    const left = readUnfinished();
+    if (left && !(left.stage.screen === "burn" && left.stage.saving)) {
+      setUnfinished(left);
+      setRunnerOpen(false);
+    } else closeRun();
+  }, [runnerOpen, closeRun]);
+
+  const goTo = useCallback(
+    (next: Tab) => {
+      leaveRunner();
+      setTab(next);
+    },
+    [leaveRunner],
+  );
+
+  const startRun = (next: WorkoutRun, saved?: Unfinished) => {
+    setRun({ id: (run?.id ?? 0) + 1, run: next, saved });
+    setRunnerOpen(true);
+    setUnfinished(null);
+    setDiscarding(null);
+  };
+
+  /** The waiting workout as it stands now, null when it is over: another tab can
+   *  have finished it or thrown it away. One this tab has itself stays its own. */
+  const waitingLive = run != null && unfinished != null && isLive(unfinished);
+  const waiting = (): Unfinished | null => {
+    const left = readUnfinished();
+    if (left?.startedAt === unfinished?.startedAt) return left;
+    return run && (left || waitingLive) ? unfinished : null;
+  };
+  const takeStored = () => {
+    closeRun();
+    setUnfinished(readUnfinished());
+  };
+
+  // Another tab went on with it, or ended it.
+  useEffect(() => {
+    if (!unfinished || waitingLive) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== UNFINISHED_KEY && e.key !== null) return;
+      const left = readUnfinished();
+      if (!run || !left || left.startedAt === unfinished.startedAt) takeStored();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  });
+
+  const resumeRun = () => {
+    if (!unfinished) return;
+    const left = waiting();
+    if (!left) return takeStored();
+    setTab(unfinished.run.fromPlan ? "plan" : "workouts");
+    if (!run) return startRun(left.run, left);
+    setRunnerOpen(true);
+    setUnfinished(null);
+    setDiscarding(null);
+  };
+
+  const discardRun = (next?: WorkoutRun) => {
+    clearUnfinished(unfinished?.startedAt);
+    closeRun();
+    if (next) startRun(next);
+  };
+
+  const units = profile?.units ?? "metric";
+  // What discarding the unfinished workout would lose, in words.
+  const wouldLose = unfinished && wouldBeLost(unfinished, units);
+
+  const askDiscard = (next?: WorkoutRun) => {
+    const left = waiting();
+    if (!left && (!next || readUnfinished())) return takeStored();
+    if (!left || !wouldBeLost(left, units)) return discardRun(next);
+    setUnfinished(left);
+    setDiscarding({ next });
+  };
+
+  const openWorkout = (next: WorkoutRun) => (unfinished ? askDiscard(next) : startRun(next));
+
   /**
-   * Re-read everything a reset can have changed. Bumping `nonce` alone only
-   * makes mounted screens refetch THEIR data — the plan lives in App state, so
-   * clearing it left the Plan tab rendering a plan that no longer existed.
+   * Re-read everything a reset, or another device, can have changed. Bumping
+   * `nonce` alone only makes mounted screens refetch THEIR data — the plan lives
+   * in App state, so clearing it left the Plan tab rendering a plan that no
+   * longer existed.
    */
   const onDataCleared = useCallback(async () => {
     const repo = await getRepository();
@@ -148,6 +287,15 @@ export function App() {
     setPlan(existingPlan);
     setNonce((n) => n + 1);
   }, []);
+
+  const onCleared = () => {
+    // Clearing the workout history takes the one in progress with it.
+    if (!readUnfinished()) closeRun();
+    void onDataCleared();
+  };
+
+  // What another device or tab saved, taken in while this one is open.
+  useEffect(() => onStoreArrived(() => void onDataCleared()), [onDataCleared]);
 
   useEffect(() => {
     let alive = true;
@@ -218,12 +366,26 @@ export function App() {
       setGoals(g);
       setProfile(p);
       setPlan(existingPlan);
+      // One whose save got through before the app closed is not unfinished.
+      const left = readUnfinished();
+      const session = left && sessionIdFor(left.startedAt);
+      const done = session && (await repo.listWorkoutSessions(50).catch(() => [])).some((s) => s.id === session);
+      if (!alive) return;
+      if (done) clearUnfinished();
+      else setUnfinished(left);
       setReady(true);
     })();
     return () => {
       alive = false;
     };
   }, []);
+
+  // The app was closed before the workouts were sized to a first benchmark result.
+  useEffect(() => {
+    if (consent !== "yes" || !ready || !plan?.program?.calibrationDue) return;
+    void calibrateIfDue(plan).then((next) => setPlan((cur) => (cur?.id === plan.id ? next : cur)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, [consent, ready]);
 
   // Whether today's coach check-in exists (drives the evening banner).
   useEffect(() => {
@@ -247,9 +409,9 @@ export function App() {
       setAddMeal(meal);
       setAddMode(mode);
       setAddReturn(returnTo);
-      setTab("add");
+      goTo("add");
     },
-    [],
+    [goTo],
   );
 
   const openMeal = useCallback((meal: MealType) => {
@@ -261,8 +423,8 @@ export function App() {
   // starter question. Back from the chat returns to Plan.
   const openCoach = useCallback((question?: string) => {
     setCoachInitialPrompt(question ?? null);
-    setTab("coach");
-  }, []);
+    goTo("coach");
+  }, [goTo]);
 
   const openSettings = useCallback((view: SettingsView = "main") => {
     setSettingsView(view);
@@ -280,16 +442,17 @@ export function App() {
   }, []);
 
   const onWizardComplete = useCallback(
-    async (created: Plan, body: WizardBody) => {
+    async (created: Plan, body: WizardBody, seen: CommitContext["seen"]) => {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/workout history is separate and
       // untouched).
-      if (plan) await archivePlan(plan);
-      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals });
+      const outgoing = await latestPlan();
+      if (outgoing) await archivePlan(outgoing);
+      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen });
       // Coach continuity: the plan swap is a new episode on an unbroken
       // history — record it so the coach references the archive, not confusion.
       // Never throws: a failed write is reported to the user inside remember().
-      void recordPlanStarted(res.plan, plan);
+      void recordPlanStarted(res.plan, outgoing);
       setPlan(res.plan);
       setProfile(res.profile);
       setGoals(res.goals);
@@ -299,44 +462,66 @@ export function App() {
       setNonce((n) => n + 1);
       setTab(START_TAB);
     },
-    [plan, profile, goals],
+    [profile, goals],
   );
 
   // Edit-mode, non-forking change: modify the current plan in place (keep id,
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: { endDate?: string; durationWeeks?: number }) => {
-      if (!plan) return;
-      const res = await modifyPlanInPlace(plan, body, patch, {
-        currentProfile: profile,
-        currentGoals: goals,
-      });
-      setPlan(res.plan);
-      if (res.profile) setProfile(res.profile);
-      setGoals(res.goals);
+    async (body: WizardBody, patch: PlanEdit, seen: CommitContext["seen"]) => {
+      if (!planEditor) return;
+      const stored = await latestPlan();
+      if (stored?.id === planEditor.id) {
+        const res = await modifyPlanInPlace(stored, body, patch, {
+          currentProfile: profile,
+          currentGoals: goals,
+          seen,
+        });
+        if (res.profile) setProfile(res.profile);
+        setGoals(res.goals);
+      }
+      // Another device may have ended or replaced it, and a save brings that in.
+      const now = await loadPlan();
+      setPlan(now);
+      if (now?.id !== planEditor.id) tellPlanGone(now);
       setPlanWizardOpen(false);
       setPlanEditor(null);
       setNonce((n) => n + 1);
       setTab("plan");
     },
-    [plan, profile, goals],
+    [planEditor, profile, goals],
   );
 
-  /** Open the wizard to build a brand-new plan (no plan to edit). */
-  const startNewPlan = useCallback(() => {
+  /** Open the wizard to build a brand-new plan (no plan to edit). One from another
+   *  device can have arrived by now: its safety answers are the person's. */
+  const startNewPlan = useCallback(async () => {
+    leaveRunner();
     setSettingsOpen(false);
     setPlanEditor(null);
+    setStoredAnswers((await latestPlan().catch(() => null))?.safety ?? null);
     setPlanWizardOpen(true);
-  }, []);
+  }, [leaveRunner]);
 
-  /** Open the wizard in edit mode, prefilled from the active plan. */
+  /** Open the wizard in edit mode, prefilled from the plan. */
   const editPlan = useCallback(() => {
     if (!plan) return;
+    leaveRunner();
     setSettingsOpen(false);
+    setAtAnswers(false);
     setPlanEditor(plan);
     setPlanWizardOpen(true);
-  }, [plan]);
+  }, [leaveRunner, plan]);
+
+  /** From something they told the coach: to the safety answers of the plan, or of
+   *  a new one. What was asked or answered there is not sent again on the way back. */
+  const openPlanAnswers = useCallback(() => {
+    setCheckinOpen(false);
+    setCoachInitialPrompt(null);
+    if (plan) editPlan();
+    else void startNewPlan();
+    setAtAnswers(true);
+  }, [plan, editPlan, startNewPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -362,10 +547,12 @@ export function App() {
     // Chat goes with it (withdrawHealthConsent withdraws Chat's agreement).
     setChatAsk(null);
     chatAfterKeep.current = false;
+    clearUnfinished();
+    closeRun();
     setConsent("no");
     setWithdrawal("saved");
     void saveWithdrawal();
-  }, [saveWithdrawal]);
+  }, [saveWithdrawal, closeRun]);
 
   // The plan wizard, opened from the banner, owns the screen while active but is
   // fully dismissible (no longer a mandatory first-run gate).
@@ -373,8 +560,10 @@ export function App() {
   if (consent === "no") {
     return (
       <HealthConsentGate
+        before={agreementBefore()}
         withdrawal={withdrawal}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={onCleared}
         onAgree={() => {
           setWithdrawal("saved");
           const chatAsked = chatAfterKeep.current;
@@ -390,14 +579,36 @@ export function App() {
     );
   }
 
+  // Keyed, so that it is the same one under the wizard and under the tabs.
+  const runner = run && (
+    <main key="runner" className="screen" hidden={!runnerOpen}>
+      <WorkoutRunner
+        key={run.id}
+        {...run.run}
+        saved={run.saved}
+        shown={runnerOpen}
+        plan={plan}
+        units={units}
+        onPlanChange={setPlan}
+        onExit={closeRun}
+        onEditWorkouts={() => openSettings("program")}
+        onEditPlan={openPlanAnswers}
+      />
+    </main>
+  );
+
   if (ready && planWizardOpen) {
     return (
       <div className="app">
+        {runner}
+        <SaveFailedNotice />
         <main className="screen">
           <WizardScreen
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            answers={storedAnswers}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -410,11 +621,11 @@ export function App() {
     );
   }
 
-  const loggingOnly = plan?.mode === "logging_only";
+  const loggingOnly = plan != null && workoutSurfaceHidden(plan);
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
-      <PlanBanner onOpen={() => setPlanWizardOpen(true)} onDismiss={() => setPlanBannerDismissed(true)} />
+      <PlanBanner onOpen={() => void startNewPlan()} onDismiss={() => setPlanBannerDismissed(true)} />
     ) : null;
 
   // Evening-only, banner-only (no notifications by design): nudge a coach
@@ -488,8 +699,19 @@ export function App() {
       <AppHeader title={header.title} onBack={header.onBack} onSettings={() => openSettings("main")} />
       <SaveFailedNotice />
 
-      <main className="screen">
-        {!ready ? (
+      {runner}
+      <main className="screen" hidden={runnerOpen}>
+        {!runnerOpen && unfinished && (tab === "home" || tab === "plan" || tab === "workouts") && (
+          <UnfinishedCard
+            unfinished={unfinished}
+            live={run != null && isLive(unfinished)}
+            onHold={loggingOnly || injuryFlags(unfinished.run.workout, plan?.safety?.injuries ?? []).length > 0}
+            units={units}
+            onResume={resumeRun}
+            onDiscard={() => askDiscard()}
+          />
+        )}
+        {runnerOpen ? null : !ready ? (
           <div className="center-fill">
             <div className="spinner" />
           </div>
@@ -529,29 +751,45 @@ export function App() {
             goals={effectiveGoals}
             units={profile?.units ?? "metric"}
             onPlanChange={setPlan}
+            onRun={openWorkout}
             onAskCoach={openCoach}
             onEditPlan={editPlan}
+            onChangeAnswers={openPlanAnswers}
             onEditWorkouts={() => openSettings("program")}
             onStartPlan={startNewPlan}
           />
         ) : tab === "workouts" && !loggingOnly ? (
           <WorkoutsScreen
             exerciseOnly={!COACH_AND_WORKOUTS_ENABLED}
-            units={profile?.units ?? "metric"}
             plan={plan}
-            onPlanChange={setPlan}
+            onRun={openWorkout}
             date={date}
             nonce={nonce}
             onMutated={() => setNonce((n) => n + 1)}
           />
         ) : tab === "coach" && COACH_AND_WORKOUTS_ENABLED ? (
-          <CoachScreen onPlanChange={setPlan} initialPrompt={coachInitialPrompt} />
+          <CoachScreen plan={plan} onPlanChange={setPlan} onEditPlan={openPlanAnswers} initialPrompt={coachInitialPrompt} />
         ) : NUTRITION_ENABLED ? (
           diaryScreen
         ) : (
           homeScreen
         )}
       </main>
+      {discarding && unfinished && (
+        <AskFirst
+          title={discarding.next ? `${unfinished.run.workout.name} is not finished` : "Discard this workout?"}
+          body={
+            discarding.next
+              ? `Starting ${discarding.next.workout.name} discards it: ${wouldLose} will not be saved.`
+              : `${wouldLose} will not be saved.`
+          }
+          keep={discarding.next ? `Resume ${unfinished.run.workout.name}` : "Keep it"}
+          lose={discarding.next ? "Discard it and start" : "Discard workout"}
+          onKeep={discarding.next ? resumeRun : () => setDiscarding(null)}
+          onLose={() => discardRun(discarding.next)}
+          onCancel={discarding.next && (() => setDiscarding(null))}
+        />
+      )}
 
       <nav className="tabbar">
         {/* Desktop only (hidden below the rail breakpoint): with the tab bar
@@ -565,20 +803,20 @@ export function App() {
         </div>
         {NUTRITION_ENABLED ? (
           <>
-            <TabButton label="Diary" Icon={DiaryIcon} active={tab === "diary" || tab === "meal"} onClick={() => setTab("diary")} />
+            <TabButton label="Diary" Icon={DiaryIcon} active={tab === "diary" || tab === "meal"} onClick={() => goTo("diary")} />
             <TabButton label="Add" Icon={AddIcon} active={tab === "add"} onClick={() => openAdd(mealForNow())} />
-            <TabButton label="Plan" Icon={TrendsIcon} active={tab === "plan" || tab === "coach"} onClick={() => setTab("plan")} />
-            <TabButton label="Journal" Icon={CalendarIcon} active={tab === "journal"} onClick={() => setTab("journal")} />
+            <TabButton label="Plan" Icon={TrendsIcon} active={tab === "plan" || tab === "coach"} onClick={() => goTo("plan")} />
+            <TabButton label="Journal" Icon={CalendarIcon} active={tab === "journal"} onClick={() => goTo("journal")} />
           </>
         ) : (
           <>
-            <TabButton label="Home" Icon={HomeIcon} active={tab === "home"} onClick={() => setTab("home")} />
-            <TabButton label="Plan" Icon={TrendsIcon} active={tab === "plan"} onClick={() => setTab("plan")} />
+            <TabButton label="Home" Icon={HomeIcon} active={tab === "home"} onClick={() => goTo("home")} />
+            <TabButton label="Plan" Icon={TrendsIcon} active={tab === "plan"} onClick={() => goTo("plan")} />
             <TabButton label="Coach" Icon={CoachIcon} active={tab === "coach"} onClick={() => openCoach()} />
           </>
         )}
         {!loggingOnly && COACH_AND_WORKOUTS_ENABLED && (
-          <TabButton label="Workouts" Icon={WorkoutsIcon} active={tab === "workouts"} onClick={() => setTab("workouts")} />
+          <TabButton label="Workouts" Icon={WorkoutsIcon} active={tab === "workouts"} onClick={() => goTo("workouts")} />
         )}
       </nav>
 
@@ -593,6 +831,7 @@ export function App() {
             setNonce((n) => n + 1);
           }}
           onPlanChange={setPlan}
+          onEditPlan={openPlanAnswers}
         />
       )}
 
@@ -605,7 +844,8 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onSave={onSaveGoals}
           onPlanChange={setPlan}
-          onDataCleared={onDataCleared}
+          onEditPlan={editPlan}
+          onDataCleared={onCleared}
           onWithdrawHealthConsent={withdrawCollection}
           onAllowChat={() => openChatAsk(false)}
         />

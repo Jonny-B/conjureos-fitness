@@ -10,20 +10,25 @@
  * a valid plan is never degraded by a bad adaptation.
  *
  * Mirrors generate.ts (one `complete` call, extract-json, strict parse) and is
- * deterministic in its trigger (session-count cursor, no scheduler).
+ * deterministic in its trigger (workouts since the last pass, no scheduler).
  */
 
 import type { Plan, WorkoutProgram, WorkoutSession } from "../../types";
 import { extractJson } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { normalizeExerciseKey } from "../explainers/normalizeKey";
+import { lowerIsBetter } from "./program";
+import { ruledOutIn } from "./refit";
 import { validateProgram } from "./validate";
 import { clamp } from "../num";
+import { fmtLift } from "../units";
 
 /** How many new sessions between adaptation passes. */
 export const ANALYSIS_INTERVAL = 3;
 /** How many recent sessions to summarize for the model. */
 const RECENT_WINDOW = 6;
+/** The most workouts read back when counting and summarizing. */
+export const SESSION_LIMIT = 200;
 
 type ChangeOp = "setReps" | "setWeight" | "setRest" | "swap";
 
@@ -46,8 +51,10 @@ export interface PlanAdjustment {
   changes: ProgramChange[];
   /** Lighten the load this cycle (recovery). */
   deload?: boolean;
-  /** Add to (or subtract from) the benchmark target. */
+  /** Add to (or subtract from) one benchmark's target. */
   benchmarkTargetDelta?: number;
+  /** Which benchmark `benchmarkTargetDelta` moves; optional when there is only one. */
+  benchmarkKey?: string;
 }
 
 /**
@@ -61,27 +68,30 @@ const SYSTEM = `You are a wellness coach adjusting an existing workout program f
 Return ONLY a JSON object describing a SMALL, safe adjustment:
   { "summary": string,
     "deload"?: boolean,
+    "benchmarkKey"?: string,
     "benchmarkTargetDelta"?: number,
     "changes": [ { "op": "setReps"|"setWeight"|"setRest"|"swap", "exerciseKey": string, "reps"?: number, "weightKg"?: number, "restSec"?: number, "toName"?: string } ] }
 Rules:
 - Make at most 4 changes. Prefer the smallest nudge that helps.
-- If sets were fast/easy or RPE was low and the benchmark is progressing, add a little (a rep, a small weight bump, or a modest benchmarkTargetDelta > 0).
-- If sets were slow, RPE was high, or the benchmark has stalled/regressed, ease off (fewer reps, less weight, more rest) or set "deload": true; you may lower the benchmark target (benchmarkTargetDelta < 0).
+- If sets were fast/easy or RPE was low and the benchmark is progressing, add a little (a rep, a small weight bump, or a slightly harder benchmark target).
+- If sets were slow, RPE was high, or the benchmark has stalled/regressed, ease off (fewer reps, less weight, more rest) or set "deload": true; you may make a benchmark target easier.
+- "benchmarkTargetDelta" moves ONE target, in that benchmark's own unit; name it in "benchmarkKey", using a benchmark key listed in the data. Where lower is better, a negative number makes the target harder.
 - "exerciseKey" MUST be one of the keys listed in the data. Never invent an exercise. A "swap" keeps the same body area and stays equipment-light.
 - If the user's preferences/feedback are listed, HONOR them — e.g. swap away a movement they dislike, respect a niggle/constraint, ease off what they said felt brutal.
 - weightKg is in kilograms. Keep everything beginner-safe.
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
 const CALIBRATION_SYSTEM = `You are a strength coach CALIBRATING a provisional workout program to a user's JUST-MEASURED benchmark results. You are NOT a doctor.
-They completed their benchmark assessment, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
+Their benchmark results are in, so you now know their real capacity; the prescribed working sets were placeholders. Return ONLY a JSON object describing the adjustment:
   { "summary": string,
     "deload"?: boolean,
+    "benchmarkKey"?: string,
     "benchmarkTargetDelta"?: number,
     "changes": [ { "op": "setReps"|"setWeight"|"setRest"|"swap", "exerciseKey": string, "reps"?: number, "weightKg"?: number, "restSec"?: number, "toName"?: string } ] }
 Rules:
 - Scale the working sets to their measured level: training reps/weights that fit the capacity the benchmark just revealed (e.g. work sets well below a max-rep effort so they can complete the prescription).
 - Up to 4 changes — spend them on the exercises that most need calibrating. Use ONLY the exerciseKeys listed in the data; never invent one.
-- Only change the benchmark target (benchmarkTargetDelta) if the measured baseline makes the current target clearly wrong.
+- Only change a benchmark target if the measured baseline makes it clearly wrong. "benchmarkTargetDelta" moves ONE target, in that benchmark's own unit; name it in "benchmarkKey", using a benchmark key listed in the data.
 - If the user's preferences/feedback are listed, honor them (swap disliked movements, respect constraints).
 - Keep everything safe and realistic. Output ONLY the JSON. No prose, no markdown fences.`;
 
@@ -112,7 +122,7 @@ export function parseAdjustment(raw: string): PlanAdjustment | null {
     if (!c || typeof c !== "object") continue;
     const co = c as Record<string, unknown>;
     if (!OPS.has(co.op as ChangeOp)) continue;
-    const exerciseKey = typeof co.exerciseKey === "string" ? co.exerciseKey.trim() : "";
+    const exerciseKey = typeof co.exerciseKey === "string" ? normalizeExerciseKey(co.exerciseKey) : "";
     if (!exerciseKey) continue;
     const change: ProgramChange = { op: co.op as ChangeOp, exerciseKey };
     if (co.reps != null) change.reps = num(co.reps);
@@ -123,10 +133,11 @@ export function parseAdjustment(raw: string): PlanAdjustment | null {
   }
   const delta = num(o.benchmarkTargetDelta);
   return {
-    summary: typeof o.summary === "string" ? o.summary.trim().slice(0, 200) : "Adjusted your plan",
+    summary: (typeof o.summary === "string" && o.summary.trim().slice(0, 200)) || "A small change to your workouts",
     changes,
     ...(o.deload === true ? { deload: true } : {}),
     ...(delta != null && delta !== 0 ? { benchmarkTargetDelta: delta } : {}),
+    ...(typeof o.benchmarkKey === "string" && o.benchmarkKey.trim() ? { benchmarkKey: o.benchmarkKey.trim() } : {}),
   };
 }
 
@@ -172,21 +183,108 @@ export function applyAdjustment(program: WorkoutProgram, adj: PlanAdjustment): W
   });
 
   // Benchmark target nudge — keep it positive; preserve baseline/history.
-  const benchmarks =
-    adj.benchmarkTargetDelta != null
-      ? program.benchmarks.map((b) => ({
-          ...b,
-          target: Math.max(0.1, Math.round((b.target + adj.benchmarkTargetDelta!) * 10) / 10),
-        }))
-      : program.benchmarks;
+  const moved = adj.benchmarkTargetDelta != null ? targetMoved(program, adj) : undefined;
+  const benchmarks = moved
+    ? program.benchmarks.map((b) =>
+        b === moved ? { ...b, target: Math.max(0.1, Math.round((b.target + adj.benchmarkTargetDelta!) * 10) / 10) } : b,
+      )
+    : program.benchmarks;
 
   return { ...program, workouts, benchmarks };
+}
+
+/** The benchmark a target change is about, or undefined when it does not say. */
+function targetMoved(program: WorkoutProgram, adj: PlanAdjustment): WorkoutProgram["benchmarks"][number] | undefined {
+  if (adj.benchmarkKey != null) {
+    const key = normalizeExerciseKey(adj.benchmarkKey);
+    return program.benchmarks.find((b) => b.exerciseKey === key);
+  }
+  return program.benchmarks.length === 1 ? program.benchmarks[0] : undefined;
+}
+
+/** What an adjustment came to: the new program, or null when nothing moved. */
+export interface AdjustedPlan {
+  program: WorkoutProgram | null;
+  /** Each part that could not be done, as a sentence for the person. */
+  notDone: string[];
+}
+
+/** What a person would call the exercise behind a key. */
+function nameOf(program: WorkoutProgram, key: string): string | undefined {
+  for (const pw of program.workouts)
+    for (const ex of pw.workout.exercises) if (normalizeExerciseKey(ex.name) === key) return ex.name;
+  return undefined;
+}
+
+const aboutInjury = (reason: string) => reason.endsWith("conflicts with a declared injury");
+
+function whyNot(program: WorkoutProgram, part: PlanAdjustment): string {
+  if (part.deload) return "There is no added weight in your program to ease off.";
+  const c = part.changes[0];
+  if (!c) return "It was not clear which benchmark target to move.";
+  const name = nameOf(program, c.exerciseKey);
+  if (!name) return `"${c.exerciseKey}" is not in your program.`;
+  if (c.op === "swap" && program.benchmarks.some((b) => b.exerciseKey === c.exerciseKey))
+    return `${name} is one of your benchmarks, so it can't be swapped out.`;
+  return `That change makes no difference to ${name}.`;
+}
+
+/**
+ * Apply an adjustment to a plan's program under the plan's own safety checks,
+ * and say what could not be done. The program comes back only when it is
+ * different from the one that went in.
+ */
+export function adjustPlan(plan: Plan, adj: PlanAdjustment): AdjustedPlan {
+  const program = plan.program;
+  if (!program) return { program: null, notDone: ["Your plan has no workout program."] };
+  if (ruledOutIn(plan)?.noWorkouts)
+    return { program: null, notDone: ["With your safety answers your plan has to change first. The Plan tab says how."] };
+  const before = JSON.stringify(program);
+  const parts: PlanAdjustment[] = [
+    ...adj.changes.map((c) => ({ summary: "", changes: [c] })),
+    ...(adj.deload ? [{ summary: "", changes: [], deload: true }] : []),
+    ...(adj.benchmarkTargetDelta != null
+      ? [{ summary: "", changes: [], benchmarkTargetDelta: adj.benchmarkTargetDelta, benchmarkKey: adj.benchmarkKey }]
+      : []),
+  ];
+  const notDone = parts
+    .filter((part) => JSON.stringify(applyAdjustment(program, part)) === before)
+    .map((part) => whyNot(program, part));
+  const next = applyAdjustment(program, adj);
+  if (JSON.stringify(next) === before) return { program: null, notDone };
+
+  // Only what this change brings in counts, so a program saved before a check was
+  // tightened can still be adjusted. Not for an injury: that waits for the
+  // person's OK on the Plan tab, unless this very change takes it out.
+  const injuries = plan.safety?.injuries ?? [];
+  const had = new Set(validateProgram(program, plan.mode, injuries));
+  const wrong = validateProgram(next, plan.mode, injuries).filter((r) => aboutInjury(r) || !had.has(r));
+  if (wrong.length > 0) {
+    return {
+      program: null,
+      notDone: [
+        !wrong.some(aboutInjury)
+          ? "That change did not pass the app's safety checks."
+          : [...had].some(aboutInjury)
+            ? "Your plan has something your injuries rule out. Open the Plan tab and OK the change there first."
+            : "That would load an injury you told the app about.",
+      ],
+    };
+  }
+  return { program: next, notDone };
+}
+
+/** One benchmark as the model reads it: its key, direction and history. */
+export function describeBenchmark(b: WorkoutProgram["benchmarks"][number]): string {
+  const hist = b.history.map((h) => h.value);
+  const direction = lowerIsBetter(b) ? "lower is better" : "higher is better";
+  return `${b.name} (key ${b.exerciseKey}), metric ${b.metric}, unit ${b.unit}, baseline ${b.baseline ?? "unset"}, target ${b.target} (${direction}). History: ${hist.length ? hist.join(" -> ") : "none yet"}.`;
 }
 
 function fmtSet(s: { reps?: number; weightKg?: number; durationSec?: number; rpe?: number; startedAt: string; completedAt: string }): string {
   const parts: string[] = [];
   if (s.reps != null) parts.push(`${s.reps} reps`);
-  if (s.weightKg != null) parts.push(`${s.weightKg} kg`);
+  if (s.weightKg != null) parts.push(fmtLift(s.weightKg, "metric"));
   if (s.durationSec != null) parts.push(`${s.durationSec}s`);
   const elapsed = (Date.parse(s.completedAt) - Date.parse(s.startedAt)) / 1000;
   if (Number.isFinite(elapsed) && elapsed > 0) parts.push(`took ${Math.round(elapsed)}s`);
@@ -213,13 +311,7 @@ export function buildAnalysisPrompt(
   }
   lines.push(`Program exercises (use these exact keys): ${[...keys].join(", ") || "(none)"}.`);
 
-  const b = program.benchmarks[0];
-  if (b) {
-    const hist = b.history.map((h) => h.value);
-    lines.push(
-      `Benchmark: ${b.name} (key ${b.exerciseKey}), metric ${b.metric}, unit ${b.unit}, baseline ${b.baseline ?? "unset"}, target ${b.target}${b.lowerIsBetter ? " (lower is better)" : ""}. History: ${hist.length ? hist.join(" -> ") : "none yet"}.`,
-    );
-  }
+  for (const b of program.benchmarks) lines.push(`Benchmark: ${describeBenchmark(b)}`);
 
   const recent = sessions.slice(0, RECENT_WINDOW);
   lines.push(`\nRecent sessions (newest first, ${recent.length}):`);
@@ -242,92 +334,76 @@ export function buildAnalysisPrompt(
   return lines.join("\n");
 }
 
-/** Whether an adaptation pass is due (>= interval new sessions since last run). */
-export function shouldAnalyze(program: WorkoutProgram, sessionCount: number): boolean {
-  return sessionCount - (program.analysisCursor ?? 0) >= ANALYSIS_INTERVAL;
+/**
+ * Whether an adaptation pass is due: three workouts since the last one, or
+ * since the plan was made. `sessions` are the stored ones, newest first.
+ */
+export function shouldAnalyze(plan: Plan, sessions: WorkoutSession[]): boolean {
+  const program = plan.program;
+  if (!program) return false;
+  const cursor = program.analysisCursor ?? 0;
+  let since: number;
+  if (!program.analyzedAt && cursor > 0) {
+    // Only the old counter: it cannot be trusted once the history was cleared
+    // or no longer fits in what is read back.
+    const usable = sessions.length >= cursor && sessions.length < SESSION_LIMIT;
+    since = usable ? sessions.length - cursor : sessions.length;
+  } else {
+    const from = Date.parse(program.analyzedAt ?? plan.createdAt);
+    since = sessions.filter((s) => !(Date.parse(s.completedAt) <= from)).length;
+  }
+  return since >= ANALYSIS_INTERVAL;
 }
 
-/**
- * Run one adaptation pass over a plan: analyze recent sessions, apply a bounded
- * adjustment, RE-VALIDATE, and return an updated Plan — or the same plan with
- * only its `analysisCursor` advanced when the model errors, the adjustment is
- * unparseable, or the result fails validation (strict no-op on the program).
- * The caller persists whatever comes back.
- */
-export async function analyzeAndAdapt(plan: Plan, sessions: WorkoutSession[], preferences?: string): Promise<Plan> {
-  const program = plan.program;
-  if (!program) return plan;
-
-  // Always advance the cursor so the next pass waits another interval, even if
-  // this one changes nothing.
-  const cursored: WorkoutProgram = { ...program, analysisCursor: sessions.length };
-  const withCursor: Plan = { ...plan, program: cursored };
-
-  let adjusted: WorkoutProgram | null = null;
+/** Ask the model for an adjustment. Null when it errors or the answer is unusable. */
+async function askForAdjustment(request: () => Promise<string>): Promise<PlanAdjustment | null> {
+  let raw: string;
   try {
-    const raw = await completeUnderAgreement({
+    raw = await request();
+  } catch {
+    return null; // transport error, or no agreement
+  }
+  // An answer nobody can read is an answer: nothing to change, and not asked again.
+  return parseAdjustment(raw) ?? { summary: "", changes: [] };
+}
+
+/** The periodic pass: what recent workouts call for, or null. The caller applies it. */
+export async function analyzeRecent(
+  program: WorkoutProgram,
+  sessions: WorkoutSession[],
+  preferences?: string,
+): Promise<PlanAdjustment | null> {
+  return askForAdjustment(() =>
+    completeUnderAgreement({
       system: SYSTEM,
       messages: [{ role: "user", content: buildAnalysisPrompt(program, sessions, preferences) }],
       maxTokens: ADJUST_MAX_TOKENS,
       tier: "capable",
-    });
-    const adj = parseAdjustment(raw);
-    if (adj && (adj.changes.length > 0 || adj.deload || adj.benchmarkTargetDelta != null)) {
-      const candidate = applyAdjustment(cursored, adj);
-      const reasons = validateProgram(candidate, plan.mode, plan.safety.injuries ?? []);
-      if (reasons.length === 0) adjusted = candidate;
-    }
-  } catch {
-    /* transport error — no-op adjustment, cursor still advances */
-  }
-
-  return adjusted ? { ...plan, program: adjusted } : withCursor;
+    }),
+  );
 }
 
 /**
- * Calibrate a provisional program to the user's just-measured benchmark. Runs
+ * Tune a provisional program to the user's just-measured benchmarks. Asked
  * once, right after the assessment sets the baselines — the "THEN prescribe the
- * real workouts" half of the benchmark-first flow. Same bounded op set + same
- * validation rails as the adaptation engine; a bad/empty response is a no-op, so
- * the provisional program is never degraded. Does NOT advance the analysis
- * cursor (that's the periodic loop's concern).
+ * real workouts" half of the benchmark-first flow. The caller applies it.
  */
-export async function calibrateToBenchmark(plan: Plan, sessions: WorkoutSession[], preferences?: string): Promise<Plan> {
-  const program = plan.program;
-  if (!program) return plan;
-
-  let adjusted: WorkoutProgram | null = null;
-  try {
-    const raw = await completeUnderAgreement({
+export async function calibrateToBenchmark(
+  program: WorkoutProgram,
+  sessions: WorkoutSession[],
+  preferences?: string,
+): Promise<PlanAdjustment | null> {
+  return askForAdjustment(() =>
+    completeUnderAgreement({
       system: CALIBRATION_SYSTEM,
       messages: [
         {
           role: "user",
-          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe newest session above is the benchmark assessment they just completed. Calibrate the prescribed working sets to these measured numbers.`,
+          content: `${buildAnalysisPrompt(program, sessions, preferences)}\n\nThe benchmark results above are the first ones: they did the assessment, or typed in numbers they already knew. Calibrate the prescribed working sets to them.`,
         },
       ],
       maxTokens: ADJUST_MAX_TOKENS,
       tier: "capable",
-    });
-    const adj = parseAdjustment(raw);
-    if (adj && (adj.changes.length > 0 || adj.deload || adj.benchmarkTargetDelta != null)) {
-      const candidate = applyAdjustment(program, adj);
-      const reasons = validateProgram(candidate, plan.mode, plan.safety.injuries ?? []);
-      if (reasons.length === 0) adjusted = candidate;
-    }
-  } catch {
-    /* transport error — leave the provisional program as-is */
-  }
-
-  return adjusted ? { ...plan, program: adjusted } : plan;
-}
-
-/**
- * Trigger + run: if an adaptation is due, run it; otherwise return null (no
- * change). Keeps the "periodic" policy in one place for the caller.
- */
-export async function maybeAdapt(plan: Plan, sessions: WorkoutSession[], preferences?: string): Promise<Plan | null> {
-  if (!plan.program) return null;
-  if (!shouldAnalyze(plan.program, sessions.length)) return null;
-  return analyzeAndAdapt(plan, sessions, preferences);
+    }),
+  );
 }

@@ -41,6 +41,25 @@ export const weightToDisplay = (kg: number, u: Units) =>
 /** A display weight (in the user's units) → kg for storage. */
 export const weightToKg = (v: number, u: Units) => (u === "imperial" ? lbToKg(v) : v);
 
+/**
+ * The weight on a bar or dumbbell, in the user's units. Kilograms keep their
+ * small plates (61.25). A pound figure that was typed comes back as typed; one
+ * that started as kilograms goes to the nearest half pound (20 kg is 44 lb).
+ */
+export function liftToDisplay(kg: number, u: Units): number {
+  if (u !== "imperial") return Math.round(kg * 100) / 100;
+  const lb = kgToLb(kg);
+  const typed = Math.round(lb * 100) / 100;
+  if (Math.abs(lb - typed) < 3e-6) return typed; // as close as liftToKg keeps it
+  const quarter = Math.round(lb * 4) / 4;
+  return Math.abs(lb - quarter) < 0.01 ? quarter : Math.round(lb * 2) / 2;
+}
+/** A lift in the user's units → kg, fine enough to come back as it was typed. */
+export const liftToKg = (v: number, u: Units) =>
+  u === "imperial" ? Math.round(lbToKg(v) * 1e6) / 1e6 : v;
+/** A lift rendered with its unit: "135 lb" / "61.25 kg". */
+export const fmtLift = (kg: number, u: Units) => `${liftToDisplay(kg, u)} ${weightUnit(u)}`;
+
 /** cm → the display number in the user's units, rounded to a whole in/cm. */
 export const heightToDisplay = (cm: number, u: Units) =>
   u === "imperial" ? Math.round(cmToIn(cm)) : Math.round(cm);
@@ -103,7 +122,6 @@ export function fmtDistance(km: number, u: Units): string {
 export function fmtPace(secPerKm: number | null | undefined, u: Units): string {
   if (secPerKm == null || !Number.isFinite(secPerKm)) return "—:—";
   const per = u === "imperial" ? secPerKm / MI_PER_KM : secPerKm;
-  const m = Math.floor(per / 60);
-  const s = Math.round(per % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  const total = Math.round(per);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }

@@ -15,6 +15,8 @@ interface VFSBridge {
   ls: (path: string) => Promise<string[]>;
   mkdir: (path: string) => Promise<void>;
   rm: (path: string) => Promise<void>;
+  /** The host's only; there is no in-memory stand-in. */
+  stat?: (path: string) => Promise<{ size: number; modifiedAt: string }>;
 }
 
 declare global {
@@ -90,6 +92,39 @@ export async function readJson<T>(path: string, fallback: T): Promise<T> {
     return JSON.parse(await vfs.read(path)) as T;
   } catch {
     return fallback;
+  }
+}
+
+/** What a file holds, or null when there is no such file. Throws when it is
+ *  there but cannot be read right now. */
+export async function readText(path: string): Promise<string | null> {
+  try {
+    return await vfs.read(path);
+  } catch (err) {
+    // The hosts word a missing file differently, so ask rather than match text.
+    if (await vfs.exists(path)) throw err;
+    return null;
+  }
+}
+
+/** Where a file whose JSON is broken is kept, so that a new one can be started. */
+export const brokenCopy = (path: string): string => path.replace(/(\.json)?$/, ".broken$1");
+
+/**
+ * Read + JSON.parse a file that is about to be changed and written back. Null
+ * when there is no such file: a file that is there but cannot be read right now
+ * throws, so nothing is ever written over it. One that was read and is not JSON
+ * will never be, so it is copied to `brokenCopy` and reads as null.
+ */
+export async function readJsonToEdit<T>(path: string): Promise<T | null> {
+  const text = await readText(path);
+  if (!text?.trim()) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const kept = (await readText(brokenCopy(path))) ?? "";
+    if (!kept.includes(text)) await vfs.write(brokenCopy(path), kept ? `${kept}\n${text}` : text);
+    return null;
   }
 }
 

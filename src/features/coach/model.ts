@@ -7,6 +7,7 @@
  */
 
 import type { Goals, Plan, Profile } from "../../types";
+import type { PlanAdjustment } from "../plan/analyze";
 
 // ── Memory ───────────────────────────────────────────────────────────
 
@@ -133,14 +134,32 @@ export interface CoachChatItem {
   proposal?: CoachProposal;
   /** True once the user has answered this proposal (locks the card). */
   answered?: boolean;
+  /** On a user item: they said nothing in it has to go into their plan. */
+  settled?: boolean;
 }
 
-/** Result of an evaluation or chat turn that may have touched the plan. */
+/** A small program change a check-in suggests. Nothing is applied until the
+ *  person says so (`applyCheckinChange` in coach.ts). */
+export interface CheckinChange {
+  /** The AI's sentence about it. */
+  summary: string;
+  /** What it does, in the app's own words (plan/whatChanged.ts). */
+  lines: string[];
+  adjustment: PlanAdjustment;
+  /** The plan it was worked out from. */
+  plan: Plan;
+}
+
+/** Result of an evaluation or chat turn. */
 export interface CoachOutcome {
   reply: string;
+  /** The reply is the app's own words: the coach said nothing. */
+  fromApp?: boolean;
   /** Set when a validated plan adjustment was applied and persisted. */
   planUpdate?: { plan: Plan; summary: string };
   /** Set when the coach wants a change but is ASKING first — the UI renders it
    *  as choice chips + free text; the answer comes back as the next turn. */
   proposal?: CoachProposal;
+  /** Set when a check-in's answers call for a small change: offered, not applied. */
+  change?: CheckinChange;
 }

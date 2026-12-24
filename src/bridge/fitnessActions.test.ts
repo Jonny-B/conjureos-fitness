@@ -6,7 +6,7 @@
  * another app's `needs` match against those schemas and fail closed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Plan, Profile, ProgramWorkout, Workout, WorkoutSession } from "../types";
+import type { Plan, Profile, ProgramWorkout, WeightEntry, Workout, WorkoutSession } from "../types";
 import { shiftDate, todayISO } from "../features/diary";
 import { weekToDate } from "../features/exercise";
 
@@ -15,6 +15,7 @@ type Handler = (params?: unknown) => Promise<unknown>;
 const db = {
   sessions: [] as WorkoutSession[],
   profile: null as Profile | null,
+  weights: [] as WeightEntry[],
   plan: null as Plan | null,
 };
 
@@ -25,6 +26,7 @@ const repo = {
     db.sessions = db.sessions.filter((x) => x.id !== s.id).concat(s);
   },
   getProfile: async () => db.profile,
+  listWeights: async () => db.weights,
   getPlan: async () => db.plan,
 };
 
@@ -55,6 +57,7 @@ beforeEach(async () => {
   consentGranted = true;
   db.sessions = [];
   db.profile = null;
+  db.weights = [];
   db.plan = null;
   (globalThis as { window?: unknown }).window = {
     __conjureos: { actions: { register: async (m: Record<string, Handler>) => void (actions = m) } },
@@ -70,6 +73,17 @@ const call = (name: string, params?: unknown) => {
 };
 
 const today = todayISO();
+/** "Know your numbers?" as older versions saved it (bug hunt D8 L10). */
+const TYPED: WorkoutSession = {
+  id: "typed",
+  date: today,
+  planned: [],
+  actual: [],
+  reprompts: [],
+  cardio: { distanceKm: 1.2, durationSec: 1500, source: "manual" },
+  benchmarkIds: ["b1"],
+  completedAt: `${today}T12:00:00.000Z`,
+};
 let seq = 0;
 function session(date: string, extra: Partial<WorkoutSession> = {}): WorkoutSession {
   seq += 1;
@@ -154,6 +168,15 @@ describe("listWorkouts", () => {
     expect(guessed).toMatchObject({ caloriesBurned: 400, caloriesEstimated: true, type: "strength", durationMin: 60 });
   });
 
+  it("estimates from the newest weigh-in when there is one", async () => {
+    db.profile = profile(70);
+    db.weights = [{ date: today, weightKg: 110 }, { date: "2026-01-01", weightKg: 90 }];
+    db.sessions = [session(today, { durationSec: 3600, byExercise: [{ exerciseKey: "x", name: "X", sets: [] }] })];
+    const r = (await call("listWorkouts")) as { workouts: { caloriesBurned: number }[] };
+    // Strength MET 5 × 110 kg × 1 h.
+    expect(r.workouts[0]!.caloriesBurned).toBe(550);
+  });
+
   it("falls back to ~6 kcal/min with no bodyweight, and never calls AI", async () => {
     db.sessions = [session(today, { durationSec: 600 })];
     const r = (await call("listWorkouts")) as { workouts: { caloriesBurned: number }[] };
@@ -192,6 +215,23 @@ describe("listWorkouts", () => {
   });
 });
 
+describe("benchmark numbers an older version saved as a workout", () => {
+  it("are no workout for anyone who asks", async () => {
+    db.sessions = [TYPED];
+    expect(await call("listWorkouts")).toMatchObject({ workouts: [], value: expect.stringMatching(/^No workouts/) });
+    expect(await call("trainingSummary")).toMatchObject({ workouts: 0, activeDays: 0, minutes: 0, caloriesBurned: 0, distanceKm: 0 });
+  });
+
+  it("while a real test, and a hand entry, still are", async () => {
+    db.sessions = [
+      { ...TYPED, id: "a", workoutId: "w", workoutName: "Test day", planned: [{ reps: 1, durationSec: null, restSec: 0 }] },
+      { ...TYPED, id: "b", workoutId: "w" }, // an older player saved no name
+      session(today, { workoutName: "Walk", source: "manual" }),
+    ];
+    expect((await call("listWorkouts") as { workouts: unknown[] }).workouts).toHaveLength(3);
+  });
+});
+
 describe("trainingSummary", () => {
   it("counts this week's workouts and active days against the plan's goal", async () => {
     const week = weekToDate(today);
@@ -216,6 +256,11 @@ describe("trainingSummary", () => {
     });
   });
 
+  it("answers a training plan's workout days a week", async () => {
+    db.plan = planWith([], { daysPerWeek: 4 });
+    expect(await call("trainingSummary")).toMatchObject({ weeklyGoalDays: 4 });
+  });
+
   it("reports no goal and no plan honestly", async () => {
     const r = await call("trainingSummary");
     expect(r).toMatchObject({ workouts: 0, weeklyGoalDays: 0, hasPlan: false, distanceKm: 0 });
@@ -236,6 +281,16 @@ describe("nextWorkout", () => {
   it("says so when the plan has no program", async () => {
     db.plan = planWith([], { program: undefined });
     expect(await call("nextWorkout")).toMatchObject({ hasPlan: true, hasProgram: false });
+  });
+
+  it.each([{ pregnant: true }, { cardiacFlag: true }])("offers no workout, from the plan or the library, when they said %o", async (said) => {
+    const plan = planWith([{ id: "pw1", workout: workout("Legs"), group: 1 }]);
+    db.plan = { ...plan, safety: { ...plan.safety, ...said } };
+    const r = (await call("nextWorkout")) as { hasProgram: boolean; message: string; workout?: unknown };
+    expect(r.hasProgram).toBe(false);
+    expect(r.workout).toBeUndefined();
+    expect(r.message).toMatch(/logging only, because of the safety answers/);
+    expect(r.message).not.toMatch(/library/);
   });
 
   it("returns the first unfinished workout in the current group, with its sets", async () => {

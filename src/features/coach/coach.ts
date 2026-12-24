@@ -1,9 +1,10 @@
 /**
  * The coach's AI interface — evaluate a submitted check-in, chat free-form,
- * and (in either) apply a SMALL plan adjustment. Adjustments reuse the exact
- * machinery of the adaptation engine (analyze.ts): same bounded op set, same
- * applyAdjustment, same validateProgram rails — so nothing the coach does can
- * degrade a valid plan; a failed parse/validation is a strict no-op.
+ * and (in either) suggest a SMALL plan adjustment, applied only when the person
+ * says so. Adjustments reuse the exact machinery of the adaptation engine
+ * (analyze.ts): same bounded op set, same validateProgram rails — so nothing
+ * the coach does can degrade a valid plan. A change that does nothing is said
+ * to have done nothing, whatever the model claims.
  */
 
 import type { Plan } from "../../types";
@@ -11,12 +12,15 @@ import { extractJson, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { AiNotAgreedError, completeUnderAgreement, isAiNotAgreed } from "../aiGate";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 import { todayISO } from "../diary";
-import { applyAdjustment, parseAdjustment, type PlanAdjustment } from "../plan/analyze";
-import { validateProgram } from "../plan/validate";
-import { applyCoachPlanChange, saveProgram, type CoachPlanChange } from "../plan/planService";
+import { NUTRITION_ENABLED } from "../flags";
+import { adjustPlan, parseAdjustment } from "../plan/analyze";
+import { applyCoachAdjustment, applyCoachPlanChange, type CoachPlanChange } from "../plan/planService";
+import { programChanges } from "../plan/whatChanged";
 import { renderMemory } from "./context";
 import { remember } from "./memory";
+import { withoutMarkdown } from "./thread";
 import type {
+  CheckinChange,
   CheckinKind,
   CoachAnswer,
   CoachContext,
@@ -26,10 +30,14 @@ import type {
   CoachProposal,
 } from "./model";
 
-const ADJUSTMENT_SHAPE = `{ "summary": string, "deload"?: boolean, "benchmarkTargetDelta"?: number,
+const ADJUSTMENT_SHAPE = `{ "summary": string, "deload"?: boolean, "benchmarkTargetDelta"?: number, "benchmarkKey"?: string,
   "changes": [ { "op": "setReps"|"setWeight"|"setRest"|"swap", "exerciseKey": string, "reps"?: number, "weightKg"?: number, "restSec"?: number, "toName"?: string } ] }`;
 
-const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS), "dailyCalories"?: number, "endDate"?: "YYYY-MM-DD" }`;
+const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises listed in the CONTEXT. "benchmarkTargetDelta" moves ONE benchmark's target, in that benchmark's own unit, and needs its "benchmarkKey". A benchmark's exercise cannot be swapped out.`;
+
+const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
+
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. If they write about hurting themselves or not wanting to live, leave training aside: say you are glad they told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number if they are in danger, or someone they trust.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -46,26 +54,29 @@ They just answered a short check-in. Reply with ONLY a JSON object:
     "summary": string,
     "adjustment": ${ADJUSTMENT_SHAPE} | null }
 Rules:
-- "reply": 1-3 encouraging sentences reacting to THEIR answers and history. Reference specifics (a PR, a trend, their words). No generic filler.
+- "reply": 1-3 encouraging sentences reacting to THEIR answers and history. Reference specifics (a PR, a trend, their words). No generic filler. Plain text, no markdown.
 - "notes": 0-3 SHORT durable facts worth remembering long-term (preferences, constraints, recurring struggles). Empty array if none.
 - "summary": one paragraph (<80 words) updating the running summary of their journey, folding in today.
-- "adjustment": null unless their answers CLEARLY warrant a small program tweak (e.g. everything too hard -> ease off; too easy -> nudge up). Prefer null. "exerciseKey" must be a key from the program exercises listed in the context. Keep changes tiny and safe.
+- "adjustment": null unless their answers CLEARLY warrant a small program tweak (e.g. everything too hard -> ease off; too easy -> nudge up). Prefer null. ${ADJUSTMENT_RULES} Keep changes tiny and safe. The app shows them "summary" and asks them first, so "reply" must never say a change was made.
+- ${SAFETY_RULE}
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
-const CHAT_SYSTEM_BASE = `You are the user's personal trainer + nutrition coach inside their fitness app ("Conjure Fitness"). Warm, direct, practical. You are NOT a doctor — for pain, injury, or medical questions, advise seeing a professional.
-You can see their real data (plan, food, weight, workouts, check-ins, past plans) and your own memory of them — use it; reference specifics instead of generic advice.
+const CHAT_SYSTEM_BASE = `You are the user's personal trainer${NUTRITION_ENABLED ? " + nutrition coach" : ""} inside their fitness app ("Conjure Fitness"). Warm, direct, practical. You are NOT a doctor — for pain, injury, or medical questions, advise seeing a professional.
+You can see their real data (plan, ${NUTRITION_ENABLED ? "food, " : ""}weight, workouts, check-ins, past plans) and your own memory of them — use it; reference specifics instead of generic advice.${NUTRITION_ENABLED ? "" : " This app does not track food or calories, so never say that it does."}
+
+${SAFETY_RULE}
 
 CHANGING THEIR PROGRAM — always ASK first, never apply silently. When you want to change the workout program (they asked, or you can see they need it), include ONE block:
 <propose>{ "rationale": string, "question": string, "type": "single" | "multi", "options": [ { "label": string } ] }</propose>
 - 2–4 short, concrete options (e.g. "Ease off — lighter legs this week", "Swap squats for something kinder", "Add a rest day"). The app ALWAYS adds a free-text box and a "Leave it as is" choice — don't add those yourself.
 - "type": "single" when the options are mutually exclusive, "multi" when they could stack.
 ONLY AFTER the user answers a proposal, apply the change with ONE block:
-- Workout program (reps/weights/rest/swaps): <adjust>${ADJUSTMENT_SHAPE}</adjust> using ONLY exerciseKeys listed in the context.
-- Plan-level (their goal weight, daily calorie target, or plan end date): <planchange>${PLAN_CHANGE_SHAPE}</planchange>. You CAN change these now — changing goal weight also recomputes their calorie target. goalWeightKg is in KILOGRAMS (convert if they speak in lb).
-The app validates + applies whichever block(s) you include. If they decline, leave things and say so warmly. Ask AT MOST ONE follow-up <propose> before you apply or drop it. Never mention these tags.
+- Workout program (reps/weights/rest/swaps/benchmark targets): <adjust>${ADJUSTMENT_SHAPE}</adjust>. ${ADJUSTMENT_RULES}
+- Plan-level (their goal weight${NUTRITION_ENABLED ? ", daily calorie target," : ""} or plan end date): <planchange>${PLAN_CHANGE_SHAPE}</planchange>. You CAN change these now${NUTRITION_ENABLED ? " — changing goal weight also recomputes their calorie target" : ""}. goalWeightKg is in KILOGRAMS (convert if they speak in lb).
+The app validates + applies whichever block(s) you include, and tells them what was changed and what could not be. If they decline, leave things and say so warmly. Ask AT MOST ONE follow-up <propose> before you apply or drop it. Never mention these tags.
 
-MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too. Never mention this tag.
-Keep replies short (2-5 sentences) unless they ask for detail.`;
+MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too, but it does not change what their plan rules out: for an injury, a pregnancy or a heart condition the SAFETY rule above still holds. Never mention this tag.
+Keep replies short (2-5 sentences) unless they ask for detail. Write plain text: the app shows no markdown, so no asterisks, headings or tables.`;
 
 /**
  * Right before each write that follows an answer: the agreement to keep
@@ -78,19 +89,10 @@ function keep(collecting: number): void {
   if (!stillCollecting(collecting)) throw new AiNotAgreedError("withdrawn");
 }
 
-/**
- * Apply a coach-proposed adjustment through the same rails as the adaptation
- * engine. Returns the persisted plan, or null when there's no program, the
- * adjustment is empty, or validation fails (no-op).
- */
-async function applyToPlan(plan: Plan | null, adj: PlanAdjustment): Promise<Plan | null> {
-  if (!plan?.program) return null;
-  if (adj.changes.length === 0 && !adj.deload && adj.benchmarkTargetDelta == null) return null;
-  const candidate = applyAdjustment(plan.program, adj);
-  const reasons = validateProgram(candidate, plan.mode, plan.safety.injuries ?? []);
-  if (reasons.length > 0) return null;
-  return saveProgram(plan, candidate);
-}
+/** Under a check-in nobody read. */
+const NOT_READ = "Your check-in is saved. The coach could not be reached, so it has not read it.";
+/** The AI answered, but not in a way the app can read or show. */
+const NO_ANSWER = "Your check-in is saved. The coach's answer did not come through.";
 
 const metricsFrom = (answers: CoachAnswer[]): CoachMetric[] => {
   const now = new Date().toISOString();
@@ -105,8 +107,9 @@ const answersBlock = (answers: CoachAnswer[]): string =>
 
 /**
  * Evaluate a submitted check-in (post-workout or end-of-day): coach reply,
- * memory update (notes/summary/event/metrics), and an optional validated plan
- * tweak. Without an AI bridge the check-in is still recorded.
+ * memory update (notes/summary/event/metrics), and an optional plan tweak for
+ * the person to accept or leave. Without an AI bridge the check-in is still
+ * recorded.
  *
  * Throws `AiNotAgreedError`, and keeps nothing, when the agreement to keep
  * health data is not in force or is withdrawn before the answer is kept
@@ -125,9 +128,10 @@ export async function evaluateCheckin(
 
   if (!isAiAvailable()) {
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: NOT_READ, fromApp: true };
   }
 
+  let answered = false;
   try {
     const raw = await completeUnderAgreement({
       system: EVAL_SYSTEM,
@@ -140,40 +144,61 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
-    const o = JSON.parse(extractJson(raw)) as Record<string, unknown>;
-    const reply =
-      typeof o.reply === "string" && o.reply.trim() ? o.reply.trim() : "Logged — thanks for checking in.";
+    answered = true;
+    const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
+      typeof v === "string" ? withoutMarkdown(v) : v,
+    ) as Record<string, unknown>;
+    const reply = typeof o.reply === "string" ? o.reply.trim() : "";
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
-    let planUpdate: CoachOutcome["planUpdate"];
-    if (o.adjustment && typeof o.adjustment === "object") {
-      const adj = parseAdjustment(JSON.stringify(o.adjustment));
-      if (adj) {
-        keep(collecting);
-        const updated = await applyToPlan(ctx.plan, adj);
-        if (updated) planUpdate = { plan: updated, summary: adj.summary };
-      }
-    }
+    const adjustment =
+      o.adjustment && typeof o.adjustment === "object" ? parseAdjustment(JSON.stringify(o.adjustment)) : null;
+    // Offered only when it would change something.
+    const next = adjustment && ctx.plan ? adjustPlan(ctx.plan, adjustment).program : null;
+    const change =
+      next && adjustment && ctx.plan?.program
+        ? {
+            summary: adjustment.summary,
+            lines: programChanges(ctx.plan.program, next, ctx.profile?.units ?? "metric"),
+            adjustment,
+            plan: ctx.plan,
+          }
+        : undefined;
 
     keep(collecting);
     await remember({
       notes,
       summary,
       metrics,
-      events: [
-        { at, kind: eventKind, text: eventText },
-        ...(planUpdate ? [{ at, kind: "plan_adjusted" as const, text: planUpdate.summary }] : []),
-      ],
+      events: [{ at, kind: eventKind, text: eventText }],
     });
-    return { reply, planUpdate };
+    return { ...(reply ? { reply } : { reply: NO_ANSWER, fromApp: true }), ...(change ? { change } : {}) };
   } catch (err) {
     // Withdrawn since the check-in was submitted: not even the check-in.
     if (isAiNotAgreed(err)) throw err;
     keep(collecting);
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: "Logged — thanks for checking in. Keep it up!" };
+    return { reply: answered ? NO_ANSWER : NOT_READ, fromApp: true };
   }
+}
+
+const rememberAdjusted = (summary: string) =>
+  remember({ events: [{ at: new Date().toISOString(), kind: "plan_adjusted", text: summary }] });
+
+/** What a change did, for the person: what was changed and what was not. `summary`
+ *  is null when nothing was. */
+const outcomeText = (summary: string | null, done: string[], notDone: string[]): string =>
+  summary != null
+    ? [`✓ Plan updated: ${summary}`, ...done.map((d) => `• ${d}`)].join("\n") +
+      (notDone.length ? `\n\nNot changed: ${notDone.join(" ")}` : "")
+    : `Nothing in your plan changed. ${notDone.join(" ") || "That change could not be read."}`;
+
+/** The person said yes to a check-in's change: apply it to the plan as it is now. */
+export async function applyCheckinChange(change: CheckinChange): Promise<{ plan: Plan | null; message: string }> {
+  const { plan, done, notDone } = await applyCoachAdjustment(change.plan, change.adjustment);
+  if (plan) await rememberAdjusted(change.summary);
+  return { plan, message: outcomeText(plan && change.summary, done, notDone) };
 }
 
 /** Parse a `<propose>` block into a CoachProposal, or null if absent/invalid. */
@@ -250,7 +275,7 @@ function parsePlanChange(raw: string): CoachPlanChange | null {
     return Number.isFinite(n) ? n : undefined;
   };
   const change: CoachPlanChange = {
-    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "Updated your plan",
+    summary: typeof o.summary === "string" && o.summary.trim() ? o.summary.trim().slice(0, 200) : "A change to your plan",
   };
   const gw = numOf(o.goalWeightKg);
   if (gw != null) change.goalWeightKg = gw;
@@ -267,6 +292,8 @@ export interface CoachChatOptions {
   /** True when this turn is the user answering a pending proposal — only then
    *  may a returned <adjust> actually apply. */
   answering?: boolean;
+  /** True when that answer is "leave it as it is". */
+  declined?: boolean;
   /** False once the one-follow-up budget is spent — a returned <propose> is
    *  dropped (the coach must apply or drop the change instead of asking again). */
   canPropose?: boolean;
@@ -282,24 +309,22 @@ export interface CoachChatOptions {
  *
  * Throws `AiNotAgreedError`, and keeps nothing (no memory, no plan change),
  * when the agreement to keep health data is not in force or is withdrawn
- * before the answer is kept (conjureos-fitness#96).
+ * before the answer is kept (conjureos-fitness#96). Any other failure rejects
+ * too: it is not something the coach said.
  */
 export async function coachChat(
   history: ChatMessage[],
   ctx: CoachContext,
   opts?: CoachChatOptions,
 ): Promise<CoachOutcome> {
-  if (!isAiAvailable()) {
-    return {
-      reply:
-        "Your coach needs the ConjureOS AI service, which isn't available right now — try again inside ConjureOS.",
-    };
-  }
+  if (!isAiAvailable()) throw new Error("AI isn't available here.");
   const collecting = healthConsentGeneration();
   const system = `${CHAT_SYSTEM_BASE}\n\nCONTEXT\n${ctx.rendered}\n\nCOACH MEMORY\n${renderMemory(ctx)}`;
-  const raw = await completeUnderAgreement(
-    { system, messages: history.slice(-16), maxTokens: COACH_MAX_TOKENS, tier: "capable" },
-    collecting,
+  const raw = withoutMarkdown(
+    await completeUnderAgreement(
+      { system, messages: history.slice(-16), maxTokens: COACH_MAX_TOKENS, tier: "capable" },
+      collecting,
+    ),
   );
   const reply = stripTags(raw);
 
@@ -310,6 +335,12 @@ export async function coachChat(
   if (mem) {
     keep(collecting);
     await remember(mem);
+  }
+
+  // They said no: whatever the answer holds, nothing changes and nothing is asked again.
+  if (opts?.declined) {
+    const claims = /<(adjust|planchange)>/.test(raw);
+    return { reply: (!claims && reply) || "OK. Your plan stays as it is." };
   }
 
   // 1. A proposal (the ask) takes precedence, unless the follow-up budget is spent.
@@ -325,51 +356,47 @@ export async function coachChat(
   const adj = adjMatch?.[1] ? parseAdjustment(adjMatch[1]) : null;
   const planChange = parsePlanChange(raw);
 
-  if (adj || planChange) {
-    if (opts?.answering) {
-      let plan = ctx.plan;
-      const summaries: string[] = [];
-      if (planChange) {
-        keep(collecting);
-        const res = await applyCoachPlanChange(plan, ctx.profile, ctx.goals, planChange).catch(() => null);
-        if (res) {
-          plan = res.plan;
-          summaries.push(planChange.summary);
-        }
-      }
-      if (adj) {
-        keep(collecting);
-        const updated = await applyToPlan(plan, adj);
-        if (updated) {
-          plan = updated;
-          summaries.push(adj.summary);
-        }
-      }
-      if (plan && plan !== ctx.plan && summaries.length) {
-        const summary = summaries.join("; ");
-        keep(collecting);
-        await remember({
-          events: [{ at: new Date().toISOString(), kind: "plan_adjusted", text: summary }],
-        });
-        return {
-          reply: reply ? `${reply}\n\n✓ Plan updated: ${summary}` : `✓ Plan updated: ${summary}`,
-          planUpdate: { plan, summary },
-        };
-      }
-      return { reply: reply || "I couldn't apply that change safely, so I left your plan as-is." };
+  if (opts?.answering && /<(adjust|planchange)>/.test(raw)) {
+    let plan: Plan | null = null;
+    const summaries: string[] = [];
+    const done: string[] = [];
+    const notDone: string[] = [];
+    if (planChange) {
+      keep(collecting);
+      const res = await applyCoachPlanChange(ctx.plan, ctx.profile, ctx.goals, planChange);
+      if (res.plan) summaries.push(planChange.summary);
+      plan = res.plan;
+      done.push(...res.done);
+      notDone.push(...res.notDone);
     }
-    if (opts?.canPropose !== false) {
-      // Coach jumped to a change without asking — turn it into a confirmation.
-      return {
-        reply,
-        proposal: {
-          question: "Want me to apply this change?",
-          rationale: planChange?.summary ?? adj?.summary,
-          type: "single",
-          options: [{ label: "Yes, apply it" }],
-        },
-      };
+    if (adj) {
+      keep(collecting);
+      const res = await applyCoachAdjustment(ctx.plan, adj);
+      if (res.plan) summaries.push(adj.summary);
+      plan = res.plan ?? plan;
+      done.push(...res.done);
+      notDone.push(...res.notDone);
     }
+    const summary = summaries.join("; ");
+    const said = outcomeText(plan && summary, done, notDone);
+    // The model wrote its reply before anything was applied, so when nothing was, it is not shown.
+    if (!plan) return { reply: said };
+    keep(collecting);
+    await rememberAdjusted(summary);
+    return { reply: reply ? `${reply}\n\n${said}` : said, planUpdate: { plan, summary } };
+  }
+
+  if ((adj || planChange) && opts?.canPropose !== false) {
+    // Coach jumped to a change without asking — turn it into a confirmation.
+    return {
+      reply,
+      proposal: {
+        question: "Want me to apply this change?",
+        rationale: planChange?.summary ?? adj?.summary,
+        type: "single",
+        options: [{ label: "Yes, apply it" }],
+      },
+    };
   }
 
   return { reply: reply || "…" };

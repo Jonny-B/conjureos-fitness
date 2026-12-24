@@ -14,10 +14,19 @@ let failWrites = false;
 let failPath: string | null = null;
 /** Every write that landed, in order: the file and what it held. */
 const writes: Array<{ path: string; value: string }> = [];
+/** How many reads of a file fail from here on. */
+let failReads = 0;
 /** While set, every write waits for it, as an OPFS write waits for close(). */
 let heldWrites: Promise<void> | null = null;
 
 vi.mock("../bridge/vfs", () => ({
+  readText: async (path: string): Promise<string | null> => {
+    if (failReads > 0) {
+      failReads--;
+      throw new Error("vfs down");
+    }
+    return files.get(path) ?? null;
+  },
   readJson: async <T,>(path: string, fallback: T): Promise<T> => {
     const raw = files.get(path);
     if (raw === undefined) return fallback;
@@ -48,6 +57,7 @@ beforeEach(() => {
   files.clear();
   failWrites = false;
   failPath = null;
+  failReads = 0;
   writes.length = 0;
   heldWrites = null;
 });
@@ -252,7 +262,7 @@ describe("telling ConjureOS about the agreement", () => {
  */
 describe("the Chat agreement beside it", () => {
   const CHAT = "chat-consent.json";
-  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 
   it("is withdrawn with it: chat-consent.json is written null, and ConjureOS is told before either write", async () => {
     const c = await freshSession();
@@ -295,6 +305,19 @@ describe("the Chat agreement beside it", () => {
     expect(await c.withdrawHealthConsent()).toBe("not_saved");
   });
 
+  // Bug hunt D8 F8: both wordings moved on together. Chat asks again; it must
+  // not read as withdrawn, which would leave it off without a question.
+  it("is asked again, not withdrawn, when both were agreed to in an older wording", async () => {
+    const c = await freshSession();
+    const old = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+    files.set("health-consent.json", old);
+    files.set(CHAT, old);
+    expect(await c.loadHealthConsent()).toBe(false);
+    expect(await c.recordHealthConsent()).toBe(true);
+    expect(files.get(CHAT)).toBe(old);
+    expect(reports).toEqual([]);
+  });
+
   it("is left as it was by an agreement to keep health data", async () => {
     const c = await freshSession();
     expect(await c.recordHealthConsent()).toBe(true);
@@ -320,7 +343,7 @@ describe("the Chat agreement beside it", () => {
 describe("a Chat agreement left on file without the agreement to keep health data", () => {
   const CHAT = "chat-consent.json";
   const HEALTH = "health-consent.json";
-  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+  const chatAgreed = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
   const healthAgreed = JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: HEALTH_CONSENT_VERSION });
 
   it("is withdrawn when a session finds that agreement not on file", async () => {
@@ -347,6 +370,44 @@ describe("a Chat agreement left on file without the agreement to keep health dat
     expect(await (await freshSession()).loadHealthConsent()).toBe(false);
     expect(files.get(CHAT)).toBe(refused);
     expect(reports).toEqual([]);
+  });
+
+  // Bug hunt D8: one failed read showed the agreement screen and withdrew Chat.
+  it("is not withdrawn by a read that failed, which is tried again", async () => {
+    files.set(HEALTH, healthAgreed);
+    files.set(CHAT, chatAgreed);
+    failReads = 1;
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(true);
+    expect(files.get(CHAT)).toBe(chatAgreed);
+    expect(reports).toEqual([]);
+  });
+
+  it("nor by one that goes on failing: the screen says so, and agreeing there leaves both answers as they are", async () => {
+    files.set(HEALTH, healthAgreed);
+    files.set(CHAT, chatAgreed);
+    failReads = 3;
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(false);
+    expect(c.agreementBefore()).toBe("unread");
+    expect(await c.healthConsentOnFile()).toBe(true);
+    expect(await c.recordHealthConsent()).toBe(true);
+    expect(c.healthConsentGranted()).toBe(true);
+    expect(files.get(HEALTH)).toBe(healthAgreed);
+    expect(files.get(CHAT)).toBe(chatAgreed);
+    expect(reports).toEqual([]);
+  });
+
+  it("a failed read later in the session does not put the person out", async () => {
+    files.set(HEALTH, healthAgreed);
+    const c = await freshSession();
+    expect(await c.loadHealthConsent()).toBe(true);
+    failReads = 3;
+    expect(await c.loadHealthConsent()).toBe(true);
+    failReads = 1;
+    expect(await c.healthAgreementGone()).toBe(false);
+    files.set(HEALTH, "null");
+    expect(await c.healthAgreementGone()).toBe(true);
   });
 
   it("after a withdrawal whose Chat write failed, is cleared by the next session", async () => {
@@ -413,5 +474,66 @@ describe("a Chat agreement left on file without the agreement to keep health dat
     expect(c.healthConsentGranted()).toBe(false);
     expect(files.get(HEALTH)).toBe("null");
     expect(await (await freshSession()).loadHealthConsent()).toBe(false);
+  });
+});
+
+/** What the store asks before it exchanges anything with the account (bug hunt D8, merge review M2). */
+describe("whether the store may be sent, and take in what others sent", () => {
+  const HEALTH = "health-consent.json";
+  const agreed = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: HEALTH_CONSENT_VERSION });
+
+  it("only with an agreement to this wording that can be read, before the gate has read any", async () => {
+    const { storeAgreement } = await freshSession();
+    expect(await storeAgreement.holds()).toBe(false);
+    for (const other of ["null", "{not json", JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 0 })]) {
+      files.set(HEALTH, other);
+      expect(await storeAgreement.holds(), other).toBe(false);
+    }
+    files.set(HEALTH, agreed);
+    failReads = 1;
+    expect(await storeAgreement.holds()).toBe(false);
+    failReads = 0;
+    expect(await storeAgreement.holds()).toBe(true);
+  });
+
+  it("not once it was withdrawn on another device, but still when the file cannot be read for a moment", async () => {
+    files.set(HEALTH, agreed);
+    const c = await freshSession();
+    await c.loadHealthConsent();
+    failReads = 1;
+    expect(await c.storeAgreement.holds()).toBe(true);
+    failReads = 0;
+    files.set(HEALTH, "null");
+    expect(await c.storeAgreement.holds()).toBe(false);
+    // Agreed to again there.
+    files.set(HEALTH, agreed);
+    expect(await c.storeAgreement.holds()).toBe(true);
+  });
+
+  it("not after a withdrawal here, whatever the file says, and the store hears when it is given again", async () => {
+    const c = await freshSession();
+    const heard = vi.fn(() => void expect(files.get(HEALTH)).toContain("acceptedAt"));
+    c.storeAgreement.onGiven(heard);
+    await c.recordHealthConsent();
+    expect(heard).toHaveBeenCalledTimes(1);
+    failWrites = true;
+    await c.withdrawHealthConsent();
+    expect(files.get(HEALTH)).toContain("acceptedAt");
+    expect(await c.storeAgreement.holds()).toBe(false);
+    await c.recordHealthConsent();
+    expect(await c.storeAgreement.holds()).toBe(true);
+    failWrites = false;
+    await c.withdrawHealthConsent();
+    await c.recordHealthConsent();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("not when it is withdrawn while the file is read", async () => {
+    files.set(HEALTH, agreed);
+    const c = await freshSession();
+    await c.loadHealthConsent();
+    const asked = c.storeAgreement.holds();
+    void c.withdrawHealthConsent();
+    expect(await asked).toBe(false);
   });
 });

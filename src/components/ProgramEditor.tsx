@@ -3,9 +3,10 @@ import type { Exercise, ExerciseSet, PlanMode, Profile, ProgramWorkout, WorkoutK
 import { newId } from "../data/id";
 import { normalizeExerciseKey } from "../features/explainers/normalizeKey";
 import { validateProgram } from "../features/plan/validate";
-import { weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { liftToDisplay, liftToKg, weightToDisplay, weightUnit } from "../features/units";
 import { NumberField } from "./NumberField";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   program: WorkoutProgram;
@@ -72,9 +73,10 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
 
   const bench = draft.benchmarks[0];
 
+  const { layer, dialog } = useDialog("Edit workouts", onCancel);
   return (
-    <div className="sheet-backdrop" onClick={onCancel}>
-      <div className="sheet program-editor" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet program-editor" {...dialog}>
         <header className="sheet-head">
           <h2>Edit workouts</h2>
           <button className="icon-btn" aria-label="Close" onClick={onCancel}>
@@ -120,6 +122,7 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
                   value={bench.target}
                   min={0}
                   max={100000}
+                  decimals={bench.metric === "reps" ? 0 : 2}
                   aria-label="Benchmark target"
                   onChange={(n) =>
                     setDraft((d) => ({
@@ -207,14 +210,15 @@ export function ProgramEditor({ program, mode, injuries, units, onSave, onCancel
                       <label className="set-field">
                         <span>{weightUnit(units)}</span>
                         <NumberField
-                          value={s.weightKg == null ? undefined : weightToDisplay(s.weightKg, units)}
+                          value={s.weightKg == null ? undefined : liftToDisplay(s.weightKg, units)}
                           min={0}
                           max={weightToDisplay(500, units)}
+                          decimals={2}
                           aria-label="Weight"
                           onChange={(n) =>
                             updateSet(wi, ei, si, (x) => ({
                               ...x,
-                              weightKg: n == null ? undefined : Math.round(weightToKg(n, units) * 10) / 10,
+                              weightKg: n == null ? undefined : liftToKg(n, units),
                             }))
                           }
                         />

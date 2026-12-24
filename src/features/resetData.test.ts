@@ -1,23 +1,39 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { HISTORY_ITEMS, clearAllHistories, visibleHistoryItems, type HistoryKind } from "./resetData";
+import { HISTORY_ITEMS, clearAllHistories, clearHistory, visibleHistoryItems, type HistoryKind } from "./resetData";
 
 const calls: string[] = [];
+/** Store calls that fail, and files that are not there. */
+const broken = new Set<string>();
+const missing = new Set<string>();
 const repo = {
-  clearDiary: async () => void calls.push("diary"),
+  clearDiary: async () => {
+    if (broken.has("diary")) throw new Error("quota");
+    calls.push("diary");
+  },
   clearWeights: async () => void calls.push("weights"),
   clearWorkoutHistory: async () => void calls.push("workouts"),
   clearSleep: async () => void calls.push("sleep"),
   clearWater: async () => void calls.push("water"),
   clearSymptoms: async () => void calls.push("symptoms"),
   clearPlan: async () => void calls.push("plan"),
+  clearGoals: async () => void calls.push("goals"),
 };
 vi.mock("../data/repository", () => ({ getRepository: async () => repo }));
 vi.mock("../bridge/vfs", () => ({
-  vfs: { rm: async (p: string) => void calls.push(`rm:${p}`) },
+  brokenCopy: (p: string) => p.replace(".json", ".broken.json"),
+  vfs: {
+    rm: async (p: string) => {
+      if (broken.has(p) || missing.has(p)) throw new Error(`cannot remove ${p}`);
+      calls.push(`rm:${p}`);
+    },
+    exists: async (p: string) => !missing.has(p),
+  },
 }));
 
 beforeEach(() => {
   calls.length = 0;
+  broken.clear();
+  missing.clear();
 });
 
 /**
@@ -61,6 +77,27 @@ describe("clearAllHistories", () => {
     await clearAllHistories();
     // One clear per row (some rows clear more than one thing, hence >=).
     expect(calls.length).toBeGreaterThanOrEqual(HISTORY_ITEMS.length);
+  });
+});
+
+// Bug hunt D8 F30: the row said "Cleared" whatever happened.
+describe("a clear that did not happen", () => {
+  it("is told, for a store and for a file", async () => {
+    broken.add("diary").add("coach.json");
+    await expect(clearHistory("diary")).rejects.toThrow();
+    await expect(clearHistory("coach")).rejects.toThrow();
+  });
+
+  it("is not a file that was never there", async () => {
+    missing.add("coach.json");
+    await expect(clearHistory("coach")).resolves.toBeUndefined();
+  });
+
+  it("still clears the rest of a clear-all, then names what is left", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    broken.add("diary").add("coach.json");
+    expect(await clearAllHistories()).toEqual(["Food diary", "Coach memory"]);
+    for (const c of ["weights", "plan", "rm:coach-chat.json", "rm:plan-archive.json", "rm:food-cache.json"]) expect(calls).toContain(c);
   });
 });
 

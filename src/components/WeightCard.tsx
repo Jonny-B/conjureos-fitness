@@ -10,6 +10,7 @@ import type { Profile, WeightEntry } from "../types";
 import { getRepository } from "../data/repository";
 import { todayISO } from "../features/diary";
 import { weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { NumberField } from "./NumberField";
 import { Sparkline } from "./Sparkline";
 
 /**
@@ -30,7 +31,9 @@ export function pickWeightKg(weights: WeightEntry[]): number | null {
  *  Bump `nonce` to force a re-read after an external write (e.g. a reset). */
 export function WeightCard({ profile, nonce = 0 }: { profile: Profile | null; nonce?: number }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [input, setInput] = useState("");
+  const [shown, setShown] = useState<number | undefined>(undefined);
+  // A new key empties the field after a log, even while it still has the caret.
+  const [logged, setLogged] = useState(0);
   const units = profile?.units ?? "metric";
 
   const reload = async () => {
@@ -45,13 +48,13 @@ export function WeightCard({ profile, nonce = 0 }: { profile: Profile | null; no
   }, [nonce]);
 
   const add = async () => {
-    const shown = Number(input);
-    if (!Number.isFinite(shown) || shown <= 0) return;
+    if (!shown) return;
     const kg = weightToKg(shown, units);
     const repo = await getRepository();
     // Store kg to 2 decimals so a 1-decimal lb entry (0.1 lb ≈ 0.045 kg) round-trips.
     await repo.upsertWeight({ date: todayISO(), weightKg: Math.round(kg * 100) / 100 });
-    setInput("");
+    setShown(undefined);
+    setLogged((n) => n + 1);
     await reload();
   };
 
@@ -89,15 +92,15 @@ export function WeightCard({ profile, nonce = 0 }: { profile: Profile | null; no
         </div>
       )}
       <div className="row gap weigh-in">
-        <input
-          className="text-input"
-          type="number"
-          inputMode="decimal"
+        <NumberField
+          key={logged}
+          value={shown}
+          decimals={1}
           placeholder={`Today's weight (${weightUnit(units)})`}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
+          aria-label="Today's weight"
+          onChange={setShown}
         />
-        <button className="btn primary" disabled={!input} onClick={add}>
+        <button className="btn primary" disabled={!shown} onClick={add}>
           Log
         </button>
       </div>

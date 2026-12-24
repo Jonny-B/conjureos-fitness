@@ -17,6 +17,7 @@ import { getRepository } from "../data/repository";
 import { persist } from "../data/saveFailure";
 import { readWorkouts, type WorkoutBurn } from "../bridge/health";
 import { shiftDate, todayISO } from "./diary";
+import { trainingSessions } from "./workoutHistory";
 import { newId } from "../data/id";
 
 /** Where a completed workout came from: run inside this app, or synced from
@@ -92,7 +93,7 @@ async function readWorkoutsForDate(date: string): Promise<WorkoutBurn[]> {
 export async function listCompletedWorkouts(date: string): Promise<CompletedWorkout[]> {
   const repo = await getRepository();
   const [sessions, wearable, dayLog] = await Promise.all([
-    repo.listWorkoutSessions().catch(() => [] as WorkoutSession[]),
+    trainingSessions(),
     readWorkoutsForDate(date),
     repo.getDayLog(date).catch(() => null),
   ]);

@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const CHAT = "chat-consent.json";
-const agreedRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+const agreedRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 /** Every report the host was sent, and what the Chat file held then (null: no file). */
 const reports: Array<{ state: string; fileAtReport: string | null }> = [];
 const files = new Map<string, string>();
@@ -154,7 +154,7 @@ describe("the ConjureOS Chat row in Settings", () => {
 
   it("follows an answer given on the Chat sheet while Settings is open", async () => {
     // Chat cannot be allowed without the agreement to keep health data on file.
-    files.set("health-consent.json", JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: 1 }));
+    files.set("health-consent.json", JSON.stringify({ acceptedAt: "2026-10-01T00:00:00Z", version: 2 }));
     await open();
     expect(rowButton("Allow")).toBeDefined();
     await act(async () => {

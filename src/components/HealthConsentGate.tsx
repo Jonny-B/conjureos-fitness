@@ -8,23 +8,32 @@
  * this screen says so and offers a retry (ConjureOS #1156 review).
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
+import { ResetHealthData } from "./ResetHealthData";
 import {
+  CONSENT_AGAIN,
   CONSENT_APP_NAME,
   CONSENT_BODY,
   CONSENT_CHECKBOX,
+  STILL_HERE,
   WITHDRAW_CHAT_NOT_SAVED,
   WITHDRAW_NOT_SAVED,
 } from "../features/healthConsentCopy";
-import type { WithdrawalSaved } from "../features/healthConsent";
+import type { AgreementBefore, WithdrawalSaved } from "../features/healthConsent";
+import { anythingStored } from "../features/resetData";
 
 export function HealthConsentGate({
   onAgree,
+  before = "none",
   withdrawal = "saved",
   onRetryWithdrawal,
+  onDataCleared,
 }: {
   onAgree: () => void;
+  /** What was found of an earlier agreement. */
+  before?: AgreementBefore;
   /**
    * What a withdrawal in this session saved: anything but "saved" says so and
    * offers a retry, and "chat_not_saved" says it is ConjureOS Chat's.
@@ -32,9 +41,19 @@ export function HealthConsentGate({
   withdrawal?: WithdrawalSaved;
   /** Save that withdrawal again. */
   onRetryWithdrawal?: () => Promise<unknown>;
+  onDataCleared?: () => void;
 }) {
   const [checked, setChecked] = useState(false);
+  // Said no.
   const [declined, setDeclined] = useState(false);
+  // What they saved before, once looked for. "leaving" is deleted here, and not
+  // in the account yet.
+  const [kept, setKept] = useState<"nothing" | "stored" | "deleted" | "leaving">();
+  const look = () =>
+    anythingStored().then((any) => setKept((was) => (!any ? "nothing" : was === "leaving" ? was : "stored")));
+  useEffect(() => {
+    if (before !== "none") void look();
+  }, [before]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -70,6 +89,8 @@ export function HealthConsentGate({
             </>
           )}
 
+          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}{kept === "stored" && ` ${STILL_HERE}`}</p>}
+
           <div className="notice disclaimer-lead">
             <strong>Your health data in {CONSENT_APP_NAME}</strong>
           </div>
@@ -79,6 +100,8 @@ export function HealthConsentGate({
               {para}
             </p>
           ))}
+
+          <AiSendsList />
 
           <button type="button" className="btn small ghost" onClick={() => setPolicyOpen(true)}>
             Read the Consumer Health Data Privacy policy
@@ -96,15 +119,33 @@ export function HealthConsentGate({
             <span>{CONSENT_CHECKBOX}</span>
           </label>
 
-          {declined && (
+          {declined && kept === "nothing" && (
             <p className="muted small" role="status">
-              Nothing has been saved. {CONSENT_APP_NAME} cannot keep a record for you without your
+              Nothing you do here is saved. {CONSENT_APP_NAME} cannot keep a record for you without your
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}
+          {declined && kept !== "nothing" && (
+            <>
+              <p className="muted small" role="status">
+                {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
+                screen until you agree.{" "}
+                {kept === "stored"
+                  ? `${STILL_HERE} You can delete it below, or close the app and leave it.`
+                  : kept === "leaving"
+                    ? "What you saved before is deleted on this device."
+                    : "What you saved before is deleted. You can close the app."}
+              </p>
+              <ResetHealthData
+                everythingOnly
+                onDataCleared={onDataCleared}
+                onEverythingDeleted={(reached) => setKept(reached ? "deleted" : "leaving")}
+              />
+            </>
+          )}
 
           <div className="disclaimer-actions">
-            <button type="button" className="btn" onClick={() => setDeclined(true)}>
+            <button type="button" className="btn" onClick={() => void look().then(() => setDeclined(true))}>
               Not now
             </button>
             {/* Not while a retry is clearing the file: agreeing then could

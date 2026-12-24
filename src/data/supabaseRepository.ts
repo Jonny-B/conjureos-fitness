@@ -25,6 +25,7 @@ import type {
 } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getAccessToken } from "../bridge/host";
+import { storeAgreement } from "../features/healthConsent";
 import type {
   DayLogPatch,
   NewDiaryEntry,
@@ -99,7 +100,7 @@ export class SupabaseRepository implements Repository {
   private localStore(): Promise<Repository> {
     if (!this.local) {
       this.local = import("./mockRepository").then(async ({ MockRepository }) => {
-        const repo = new MockRepository();
+        const repo = new MockRepository(storeAgreement);
         await repo.init();
         return repo;
       });
@@ -140,6 +141,11 @@ export class SupabaseRepository implements Repository {
     );
   }
 
+  async clearProfile(): Promise<void> {
+    await this.client.remove("profiles", "user_id=not.is.null");
+    await (await this.localStore()).clearProfile();
+  }
+
   async getGoals(): Promise<Goals> {
     const rows = await this.client.select<GoalsRow>("goals", "select=*&limit=1");
     const r = rows[0];
@@ -148,6 +154,10 @@ export class SupabaseRepository implements Repository {
 
   async saveGoals(g: Goals): Promise<void> {
     await this.client.upsert("goals", { ...g }, "user_id");
+  }
+
+  async clearGoals(): Promise<void> {
+    await this.client.remove("goals", "user_id=not.is.null");
   }
 
   async listDiary(date: string): Promise<DiaryEntry[]> {
@@ -218,6 +228,15 @@ export class SupabaseRepository implements Repository {
   // No server tables for these, so they use the same on-device store as
   // workout sessions (see localStore).
 
+  async refresh(): Promise<void> {
+    await (await this.localStore()).refresh();
+  }
+  async holdsAnything(): Promise<boolean> {
+    return (await this.localStore()).holdsAnything();
+  }
+  async deletionsReachedAccount(): Promise<boolean> {
+    return (await this.localStore()).deletionsReachedAccount();
+  }
   async clearSleep(): Promise<void> {
     await (await this.localStore()).clearSleep();
   }

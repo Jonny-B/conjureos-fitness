@@ -22,6 +22,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatImage } from "../bridge/ai";
 import type { LiabilityAck, Plan, Profile, Workout, WorkoutSession } from "../types";
 import { DEFAULT_GOALS } from "../types";
+import { NUTRITION_ENABLED } from "./flags";
+import { AI_SENDS_ASKED, AI_SENDS_BY_ITSELF } from "./healthConsentCopy";
 import type { PlanInput } from "./plan/model";
 import { EMPTY_MEMORY, type CoachContext } from "./coach/model";
 
@@ -35,12 +37,16 @@ vi.mock("../bridge/ai", async (orig) => ({
 }));
 vi.mock("../bridge/vfs", () => ({
   readJson: async (p: string, d: unknown) => (files[p] ? JSON.parse(files[p]!) : d),
+  readText: async (p: string) => files[p] ?? null,
+  readJsonToEdit: async (p: string) => (files[p] ? JSON.parse(files[p]!) : null),
   writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   vfs: { rm: async (p: string) => void delete files[p] },
 }));
 
 let profile: Profile | null;
+/** The plan on file before a test saves another. */
+let onFile: Plan | null;
 const saved = { plans: [] as Plan[], profiles: [] as Profile[], sessions: [] as WorkoutSession[] };
 vi.mock("../data/repository", () => ({
   getRepository: async () => ({
@@ -49,6 +55,7 @@ vi.mock("../data/repository", () => ({
       saved.profiles.push(p);
       profile = p;
     },
+    getPlan: async () => saved.plans.at(-1) ?? onFile,
     savePlan: async (p: Plan) => void saved.plans.push(p),
     saveGoals: async () => {},
     getGoals: async () => DEFAULT_GOALS,
@@ -153,7 +160,7 @@ async function agree() {
  * a date is a withdrawal and a new agreement.
  */
 function elsewhere(acceptedAt: string | null) {
-  files["health-consent.json"] = acceptedAt ? JSON.stringify({ acceptedAt, version: 1 }) : "null";
+  files["health-consent.json"] = acceptedAt ? JSON.stringify({ acceptedAt, version: 2 }) : "null";
 }
 
 /** Another device withdraws (or withdraws and agrees again) while the request is out, then answer. */
@@ -178,6 +185,7 @@ beforeEach(async () => {
   complete.mockReset();
   for (const k of Object.keys(files)) delete files[k];
   profile = { ...PERSON };
+  onFile = makePlan();
   saved.plans = [];
   saved.profiles = [];
   saved.sessions = [];
@@ -211,12 +219,12 @@ const FEATURES: { name: string; answer: string; run: () => Promise<unknown> }[] 
   {
     name: "adapting the program",
     answer: ADJUST,
-    run: async () => (await import("./plan/analyze")).analyzeAndAdapt(makePlan(), [SESSION, SESSION, SESSION]),
+    run: async () => (await import("./plan/analyze")).analyzeRecent(makePlan().program!, [SESSION, SESSION, SESSION]),
   },
   {
     name: "calibrating to a benchmark",
     answer: ADJUST,
-    run: async () => (await import("./plan/analyze")).calibrateToBenchmark(makePlan(), [SESSION]),
+    run: async () => (await import("./plan/analyze")).calibrateToBenchmark(makePlan().program!, [SESSION]),
   },
   {
     name: "writing the next group",
@@ -339,7 +347,7 @@ describe("a withdrawal on another device reaches an open session", () => {
     await agree();
     withdrawElsewhereWhileOut(ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await settle(startNextGroup(makePlan(true)));
+    await settle(startNextGroup((onFile = makePlan(true))));
     expect(complete).toHaveBeenCalledTimes(1);
     expect(nextGroupReps()).not.toContain(8);
   });
@@ -348,7 +356,7 @@ describe("a withdrawal on another device reaches an open session", () => {
     await agree();
     complete.mockImplementation(async () => ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await startNextGroup(makePlan(true));
+    await startNextGroup((onFile = makePlan(true)));
     expect(nextGroupReps()).toEqual([8]);
   });
 
@@ -465,14 +473,17 @@ describe("the workout engine saves no plan from an answer that lands after a wit
     const { recordSessionAndAdapt } = await import("./plan/planService");
     await settle(recordSessionAndAdapt(makePlan(), { ...SESSION, id: "s3" }, { programWorkoutId: "pw" }));
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(saved.plans).toEqual([]);
+    // The tick is the person's own and was saved before the request; the answer changes nothing.
+    expect(saved.plans).toHaveLength(1);
+    expect(saved.plans[0]!.program!.workouts[0]!.completedAt).toBeTruthy();
+    expect(saved.plans[0]!.program!.workouts[0]!.workout.exercises[0]!.sets[0]!.reps).toBe(10);
   });
 
   it("not when it starts the next group", async () => {
     await agree();
     withdrawWhileOut(ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await settle(startNextGroup(makePlan(true)));
+    await settle(startNextGroup((onFile = makePlan(true))));
     expect(complete).toHaveBeenCalledTimes(1);
     expect(saved.plans).toEqual([]);
   });
@@ -481,7 +492,7 @@ describe("the workout engine saves no plan from an answer that lands after a wit
     await agree();
     complete.mockImplementation(async () => ADJUST);
     const { startNextGroup } = await import("./plan/planService");
-    await startNextGroup(makePlan(true));
+    await startNextGroup((onFile = makePlan(true)));
     expect(saved.plans).toHaveLength(1);
   });
 });
@@ -537,5 +548,11 @@ describe("the gate is the one way to the AI", () => {
       "features/plan/generate.ts",
       "features/plan/groups.ts",
     ]);
+    // Bug hunt D8 F8: the agreement and the policy name every one a person can
+    // reach. The rest belong to the food features this app has switched off.
+    const FOOD_ONLY = ["features/coach/ask.ts", "features/foods/frontParse.ts", "features/foods/labelParse.ts", "features/naturalLanguage.ts"];
+    const told = new Set([...AI_SENDS_ASKED, ...AI_SENDS_BY_ITSELF].map((s) => s.from));
+    expect(NUTRITION_ENABLED).toBe(false);
+    expect([...told, ...FOOD_ONLY].sort()).toEqual(senders);
   });
 });

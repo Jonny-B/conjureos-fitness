@@ -7,19 +7,20 @@ import { describe, it, expect, vi } from "vitest";
 
 let releaseFirst: (() => void) | null = null;
 let reads = 0;
-const record = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 1 });
+const record = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 2 });
 
-const chatRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 1 });
+const chatRecord = JSON.stringify({ acceptedAt: "2026-11-01T00:00:00Z", version: 2 });
 
 vi.mock("./vfs", () => ({
-  readJson: async <T,>(path: string, fallback: T): Promise<T> => {
-    // ConjureOS Chat's own yes, which a model read needs too.
-    if (path === "chat-consent.json") return JSON.parse(chatRecord) as T;
-    if (path !== "health-consent.json") return fallback;
+  // ConjureOS Chat's own yes, which a model read needs too.
+  readJson: async <T,>(path: string, fallback: T): Promise<T> =>
+    path === "chat-consent.json" ? (JSON.parse(chatRecord) as T) : fallback,
+  readText: async (path: string): Promise<string | null> => {
+    if (path !== "health-consent.json") return null;
     reads += 1;
     // The gate's own read comes first and is the slow one.
     if (reads === 1) await new Promise<void>((r) => (releaseFirst = r));
-    return JSON.parse(record) as T;
+    return record;
   },
   writeJsonOrThrow: async () => {},
 }));

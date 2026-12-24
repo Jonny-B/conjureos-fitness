@@ -1,7 +1,7 @@
-import type { Workout } from "../types";
+import type { Profile, Workout } from "../types";
 import { ExplainerDropdown } from "../components/ExplainerDropdown";
 import { ChevronLeft, PlayIcon } from "../components/icons";
-import { fmtSeconds } from "../features/units";
+import { fmtDistance, fmtLift, fmtSeconds } from "../features/units";
 
 /**
  * Pre-workout splash — shown when a workout is tapped, before the guided
@@ -17,13 +17,13 @@ import { fmtSeconds } from "../features/units";
 
 const isCardio = (w: Workout) => w.kind === "run" || w.kind === "bike";
 
-/** "3 × 10" / "4 × 30s" / "3 × 10 @ 12kg" for a set list. */
-function setSummary(sets: Workout["exercises"][number]["sets"]): string {
+/** "3 × 10" / "4 × 30s" / "3 × 10 @ 12 kg" for a set list. */
+function setSummary(sets: Workout["exercises"][number]["sets"], units: Profile["units"]): string {
   if (!sets.length) return "";
   const s = sets[0]!;
   const per = s.durationSec != null ? fmtSeconds(s.durationSec) : s.reps != null ? `${s.reps}` : "";
   const base = per ? `${sets.length} × ${per}` : `${sets.length} sets`;
-  return s.weightKg ? `${base} @ ${s.weightKg}kg` : base;
+  return s.weightKg ? `${base} @ ${fmtLift(s.weightKg, units)}` : base;
 }
 
 /** Rough session-length estimate (work + rest) in whole minutes. */
@@ -32,7 +32,10 @@ function estimateMinutes(w: Workout): number {
     const km = w.cardioTarget?.distanceKm;
     if (km) return Math.max(5, Math.round(km * (w.kind === "bike" ? 2.5 : 6)));
     const sec = w.cardioTarget?.durationSec;
-    return sec ? Math.round(sec / 60) : 20;
+    if (sec) return Math.round(sec / 60);
+    // Intervals say how long they are; "1 mile" does not.
+    const sets = w.exercises.flatMap((e) => e.sets);
+    if (sets.length === 0 || sets.some((s) => s.durationSec == null)) return 20;
   }
   let sec = 0;
   for (const e of w.exercises) {
@@ -48,12 +51,14 @@ function estimateMinutes(w: Workout): number {
  *  estimated duration, gating the actual start behind an explicit tap. */
 export function WorkoutOverview({
   workout,
+  units,
   isBenchmark,
   onStart,
   onBack,
   onEdit,
 }: {
   workout: Workout;
+  units: Profile["units"];
   isBenchmark?: boolean;
   onStart: () => void;
   onBack: () => void;
@@ -92,7 +97,7 @@ export function WorkoutOverview({
 
       <p className="overview-description">{description}</p>
 
-      {!cardio && workout.exercises.length > 0 && (
+      {workout.exercises.length > 0 && (
         <div className="overview-exercises">
           <div className="section-label">Exercises</div>
           <ul className="overview-ex-list">
@@ -100,7 +105,11 @@ export function WorkoutOverview({
               <li className="overview-ex" key={e.id}>
                 <div className="overview-ex-row">
                   <span className="overview-ex-name">{e.name}</span>
-                  <span className="overview-ex-sets">{setSummary(e.sets)}</span>
+                  <span className="overview-ex-sets">
+                    {setSummary(e.sets, units)}
+                    {/* The other half of an interval. */}
+                    {cardio && e.sets.length > 1 && e.sets[0]!.restSec > 0 && `, ${fmtSeconds(e.sets[0]!.restSec)} rest`}
+                  </span>
                 </div>
                 {e.notes && <div className="overview-ex-notes">{e.notes}</div>}
                 <ExplainerDropdown name={e.name} />
@@ -114,7 +123,7 @@ export function WorkoutOverview({
         <div className="overview-exercises">
           <div className="section-label">Target</div>
           <div className="muted">
-            {workout.cardioTarget.distanceKm} km — tracked by GPS for distance and pace.
+            {fmtDistance(workout.cardioTarget.distanceKm, units)}, tracked by GPS for distance and pace.
           </div>
         </div>
       )}

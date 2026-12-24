@@ -12,7 +12,7 @@
 import type { PlanMode, SafetyIntake, Sex, WorkoutProgram } from "../../types";
 import type { GeneratedPlan } from "./model";
 import { kcalFloor, modeHasWorkouts, modeTracksFood } from "./model";
-import { isExerciseExcluded } from "../safety/injuryExclusions";
+import { isExerciseExcluded, isNoteExcluded, isRunExcluded } from "../safety/injuryExclusions";
 
 const MAX_WORKOUT_GOALS = 6;
 const MAX_PROGRAM_WORKOUTS = 6;
@@ -52,9 +52,12 @@ export function validateProgram(
   }
   for (const pw of program.workouts) {
     for (const e of pw.workout.exercises) {
-      if (isExerciseExcluded(`${e.name} ${e.notes ?? ""}`, injuries)) {
+      if (isExerciseExcluded(e.name, injuries) || isNoteExcluded(e.notes ?? "", injuries)) {
         reasons.push(`program exercise "${e.name}" conflicts with a declared injury`);
       }
+    }
+    if (isRunExcluded(pw.workout, injuries)) {
+      reasons.push(`workout "${pw.workout.name}" conflicts with a declared injury`);
     }
   }
   // 1–4 benchmarks: a single keystone effort, or a small multi-part assessment

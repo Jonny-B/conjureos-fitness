@@ -85,6 +85,13 @@ describe("exercise combine (wearable + in-app)", () => {
     await removeSession("s1");
     expect(await exerciseCaloriesForDate(DATE)).toBe(0);
   });
+
+  it("a benchmark number typed in on an older version burned nothing (bug hunt D8 L10)", async () => {
+    const { workoutName: _none, ...typed } = session({ benchmarkIds: ["b1"] });
+    await (await getRepository()).saveWorkoutSession(typed);
+    expect(await listCompletedWorkouts(DATE)).toEqual([]);
+    expect(await exerciseCaloriesForDate(DATE)).toBe(0);
+  });
 });
 
 import { manualExerciseProblem } from "./exercise";

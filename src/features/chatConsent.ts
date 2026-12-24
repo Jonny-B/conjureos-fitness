@@ -14,7 +14,8 @@
  *   missing                     not answered
  *   null                        withdrawn
  *   { refusedAt }               refused
- *   { acceptedAt, version: 1 }  agreed
+ *   { acceptedAt, version: 2 }  agreed
+ *   the same, a lower version   not answered: Chat asks again
  *   anything else               unknown, never agreed
  *
  * What the host hears (bridge/agreement.ts `reportAgreement`) follows this file
@@ -38,7 +39,8 @@
  * Stored as its own VFS file beside health-consent.json, so it follows the
  * person between devices through their ConjureOS account. Bump
  * CHAT_CONSENT_VERSION, and the manifest with it, when what Chat gets changes
- * materially: agreement to old wording is not agreement to new wording.
+ * materially, and with HEALTH_CONSENT_VERSION: agreement to old wording is not
+ * agreement to new wording.
  */
 
 import { reportAgreement } from "../bridge/agreement";
@@ -47,7 +49,7 @@ import { healthAgreementOnFile } from "./healthConsent";
 
 /** The file `conjureos.aiAgreement` in package.json names. */
 export const CHAT_CONSENT_FILE = "chat-consent.json";
-export const CHAT_CONSENT_VERSION = 1;
+export const CHAT_CONSENT_VERSION = 2;
 
 export type ChatAgreementState = "agreed" | "not_answered" | "refused" | "withdrawn" | "unknown";
 
@@ -105,7 +107,10 @@ function classify(raw: unknown): ChatAgreementState {
   if (typeof raw !== "object" || Array.isArray(raw)) return "unknown";
   const o = raw as Record<string, unknown>;
   if (typeof o.refusedAt === "string") return "refused";
-  if (typeof o.acceptedAt === "string" && o.version === CHAT_CONSENT_VERSION) return "agreed";
+  if (typeof o.acceptedAt === "string" && typeof o.version === "number") {
+    if (o.version === CHAT_CONSENT_VERSION) return "agreed";
+    if (o.version < CHAT_CONSENT_VERSION) return "not_answered";
+  }
   return "unknown";
 }
 
@@ -126,6 +131,13 @@ export async function chatAgreementState(): Promise<ChatAgreementState> {
   const { state } = await readFile();
   // An answer can land while the file is read.
   return held ?? state;
+}
+
+/** Whether Chat was allowed under an older version, and nothing was answered since. */
+export async function chatAllowedBefore(): Promise<boolean> {
+  if (held) return false;
+  const raw = await readJson<{ acceptedAt?: unknown } | null>(CHAT_CONSENT_FILE, null).catch(() => null);
+  return typeof raw?.acceptedAt === "string" && classify(raw) === "not_answered";
 }
 
 /**

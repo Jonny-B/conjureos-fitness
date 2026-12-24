@@ -26,7 +26,7 @@ describe("the AI agreement the manifest declares", () => {
 
   it("is at the version the app asks the person to agree to", () => {
     expect(declared?.version).toBe(CHAT_CONSENT_VERSION);
-    expect(declared?.version).toBe(1);
+    expect(declared?.version).toBe(2);
   });
 
   it("names nothing else", () => {

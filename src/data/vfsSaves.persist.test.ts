@@ -56,14 +56,16 @@ describe("VFS saves persist and report failures", () => {
     expect((await loadMemory()).events[0]?.kind).toBe("plan_started");
   });
 
-  it("tells the user when coach memory or the plan-started record does not save", async () => {
-    vi.spyOn(vfs, "write").mockRejectedValue(new Error("disk full"));
+  it("tells the user once when coach memory or the plan-started record does not save", async () => {
+    const write = vi.spyOn(vfs, "write").mockRejectedValue(new Error("disk full"));
     await remember({ notes: ["Knee is cranky"] });
     await recordPlanStarted(plan, null);
-    expect(seen).toEqual([
-      "We couldn't save what your coach remembers. Please try again.",
-      "We couldn't save what your coach remembers. Please try again.",
-    ]);
+    expect(seen).toEqual(["We couldn't save what your coach remembers. Please try again."]);
+    write.mockRestore();
+    await remember({ notes: ["Knee is cranky"] });
+    vi.spyOn(vfs, "write").mockRejectedValue(new Error("disk full"));
+    await remember({ notes: ["Trains early"] });
+    expect(seen).toHaveLength(2);
   });
 
   it("saves your own explanation", async () => {

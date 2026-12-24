@@ -1804,8 +1804,13 @@ body {
 .pause-card h2 {
   margin: 0 0 4px;
 }
+.pause-card .btn {
+  min-height: 44px;
+}
 .pause-card .link-btn {
   margin-top: 2px;
+  min-height: 44px;
+  justify-content: center;
 }
 
 /* Post-workout calorie-burn estimate */
@@ -2125,6 +2130,11 @@ html.modal-open .screen {
   flex-direction: column;
   animation: sheet-up var(--cui-duration-slow) var(--cui-ease-out);
 }
+/* Focus moves here when it opens; the ring belongs on the controls. */
+[role="dialog"]:focus,
+[role="alertdialog"]:focus {
+  outline: none;
+}
 @keyframes sheet-up {
   from {
     transform: translateY(100%);
@@ -2406,6 +2416,7 @@ html.modal-open .screen {
   gap: 10px;
   margin-top: 4px;
 }
+.disclaimer-actions .btn { min-height: 44px; }
 /* "Try again" under the not-saved withdrawal notice: its own width, not the
    column's, and a 44px target. */
 .withdraw-retry {
@@ -2500,6 +2511,22 @@ button.home-card {
 }
 button.home-card:hover {
   border-color: var(--accent);
+}
+.unfinished-card h2,
+.ruled-out-card h2 {
+  margin: 2px 0;
+  font-size: 18px;
+}
+.unfinished-card p {
+  margin: 0;
+}
+.unfinished-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+.unfinished-actions .btn {
+  min-height: 44px;
 }
 .home-card-head {
   display: flex;
@@ -2706,6 +2733,7 @@ button.home-card:hover {
 }
 .wizard-nav .btn {
   white-space: nowrap;
+  min-height: 44px;
 }
 .wizard-nav .btn.primary,
 .wizard-nav .btn:only-child {
@@ -2801,6 +2829,9 @@ button.home-card:hover {
   line-height: 1.5;
   margin: 0;
 }
+.plan-changes {
+  padding-left: 20px;
+}
 .plan-goal-list {
   list-style: none;
   margin: 0;
@@ -2886,6 +2917,7 @@ button.home-card:hover {
   gap: 6px;
   align-items: center;
 }
+.set-rpe .chip { min-width: 44px; min-height: 44px; font-size: 15px; }
 .plate-calc { text-align: center; }
 .plate-breakdown { margin-top: 6px; }
 .plate-chip {
@@ -2939,12 +2971,19 @@ button.home-card:hover {
 .summary-ex-name { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .summary-ex-sets { display: flex; flex-wrap: wrap; gap: 6px; }
 .summary-set {
-  font-size: 12px;
-  padding: 2px 8px;
+  font: inherit;
+  font-size: 13px;
+  min-height: 44px;
+  padding: 8px 12px;
   border-radius: 999px;
+  border: 1px solid var(--line);
   background: var(--bg-3);
-  color: var(--muted);
+  color: var(--text);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.summary-set:hover {
+  border-color: var(--accent);
 }
 
 /* ── S1/S2: setup wizard + Home banner ────────────────────────────────── */
@@ -3038,6 +3077,9 @@ button.home-card:hover {
 .body-stats .field span {
   white-space: nowrap;
 }
+.body-stats .field .field-hint {
+  white-space: normal;
+}
 .units-toggle { flex-wrap: nowrap; }
 .units-toggle .chip { padding: 7px 10px; font-size: 12px; }
 .plan-dates { align-items: end; gap: 14px; }
@@ -3104,6 +3146,7 @@ input[type="date"].text-input {
 .reset-btn {
   flex: 0 0 auto;
   min-width: 96px;
+  min-height: 44px;
   padding: 6px 10px;
   font-size: 12px;
 }
@@ -3352,7 +3395,8 @@ input[type="date"].text-input {
   color: var(--accent);
   font-weight: 700;
 }
-.coach-plan-note { margin-top: 10px; font-size: 13px; color: var(--good); }
+.coach-plan-note { margin-top: 10px; font-size: 13px; color: var(--good); white-space: pre-wrap; }
+.coach-plan-note.unchanged { color: var(--muted); }
 .coach-reflect .center-fill { display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; min-height: 200px; }
 
 /* Trainer chat */
@@ -3396,6 +3440,29 @@ input[type="date"].text-input {
   border-bottom-left-radius: 6px;
 }
 .coach-msg.typing { color: var(--muted); letter-spacing: 2px; }
+/* The last question has no answer: why, and the way to ask it again. */
+.coach-unanswered {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coach-unanswered .link-btn { flex: none; min-height: 44px; }
+/* What they wrote belongs in their plan's safety answers. */
+.not-in-plan { flex: none; font-size: 14px; }
+.not-in-plan strong { color: var(--text); }
+.not-in-plan p { margin: 4px 0 0; }
+.not-in-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.not-in-plan-actions .btn { min-height: 44px; }
+.not-in-plan-actions .link-btn { min-height: 44px; }
+/* Red-flag words: read this before anything goes to the coach. */
+.stop-notice { flex: none; margin: 8px 0 12px; font-size: 14px; scroll-margin-top: 8px; }
+.stop-notice:focus { outline: none; }
+/* Under the notice the message box scrolls with the page instead of covering it. */
+.stop-notice + .coach-input-row { position: static; }
+.stop-notice p { margin: 6px 0 0; color: var(--text); }
+.stop-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.stop-notice-actions .btn { flex: 1; min-height: 44px; }
 /* Plan-change proposal card — the coach asks before it changes anything. */
 .coach-proposal {
   align-self: stretch;
@@ -3426,6 +3493,9 @@ input[type="date"].text-input {
   justify-content: space-between;
   gap: 8px;
 }
+.coach-proposal-actions .link-btn { min-height: 44px; padding: 6px 10px; margin-left: -10px; }
+.coach-proposal-actions .btn { min-height: 44px; }
+.age-same { min-height: 44px; }
 .coach-input-row {
   display: flex;
   gap: 8px;
@@ -3440,7 +3510,11 @@ input[type="date"].text-input {
 
 /* ── Pre-workout overview / splash (tap a workout → overview → Start) ───── */
 
-.workout-overview { display: flex; flex-direction: column; gap: 14px; padding-bottom: 96px; }
+.workout-overview {
+  display: flex; flex-direction: column; gap: 14px; padding-bottom: 96px;
+  /* No slide: what slides holds the fixed Start bar in, squeezed. */
+  animation-name: fade-in;
+}
 .overview-head { display: flex; flex-direction: column; gap: 8px; }
 .overview-title {
   margin: 0;
@@ -3705,6 +3779,11 @@ input[type="date"].text-input {
   .screen {
     padding: 28px 40px 56px;
   }
+  .overview-actions {
+    left: var(--rail-w);
+    bottom: 0;
+    padding-inline: 40px;
+  }
   .screen > * {
     max-width: 1120px;
     margin-inline: auto;
@@ -3760,6 +3839,10 @@ input[type="date"].text-input {
   .tabbar,
   .app-version {
     left: max(0px, calc((100vw - 1400px - var(--rail-w)) / 2));
+  }
+  .overview-actions {
+    left: calc(var(--rail-w) + max(0px, (100vw - 1400px - var(--rail-w)) / 2));
+    right: max(0px, calc((100vw - 1400px - var(--rail-w)) / 2));
   }
 }
 
