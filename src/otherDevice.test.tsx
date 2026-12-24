@@ -198,6 +198,46 @@ describe("a plan open in the editor", () => {
   });
 });
 
+describe("a new plan, with the answers given on another device (merge review 2, M1 case D)", () => {
+  const YES = { ...planOf("p").safety, pregnant: true, injuries: ["knee"], answeredAt: "2026-12-02T00:00:00.000Z" };
+  const box = (words: string) => [...document.querySelectorAll("label")].find((l) => l.textContent!.includes(words))!.querySelector("input")!;
+  const build = async () => {
+    await tap("Continue");
+    await tap("Build my plan");
+    for (let i = 0; i < 40 && !document.body.textContent!.includes("Start plan"); i++) await settle();
+    await tap("Start plan");
+  };
+
+  it("opens with them when they are here by then", async () => {
+    await tap("Plan");
+    changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
+    await tap("Build your plan");
+    await tap("I understand");
+    await tap("Continue");
+    expect(box("Pregnant").checked).toBe(true);
+    expect(box("A heart condition").checked).toBe(false);
+  });
+
+  it("keeps them when they come while it is open", async () => {
+    await tap("Plan");
+    await tap("Build your plan");
+    await tap("I understand");
+    await tap("Continue");
+    expect(box("Pregnant").checked).toBe(false);
+    const age = document.querySelector<HTMLInputElement>('input[aria-label="Age"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(age, "44");
+      age.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
+    await build();
+    expect(stored().plan!.id).not.toBe("p");
+    expect(stored().plan!.safety).toMatchObject({ pregnant: true, injuries: ["knee"], ageBand: "40_59" });
+    // What they rule out follows at once.
+    expect(host.textContent).toContain("a plan without workouts");
+  });
+});
+
 it("sends and takes in nothing once the agreement is withdrawn, and all of it when it is given again", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   await tap("Settings");

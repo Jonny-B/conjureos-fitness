@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Goals, MealType, Plan, Profile } from "./types";
+import type { Goals, MealType, Plan, Profile, SafetyIntake } from "./types";
 import { DEFAULT_GOALS } from "./types";
 import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
@@ -28,6 +28,7 @@ import {
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
+  type CommitContext,
   type PlanEdit,
   type WizardBody,
 } from "./features/plan/planService";
@@ -137,6 +138,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** The safety answers stored when a new plan was started. */
+  const [storedAnswers, setStoredAnswers] = useState<SafetyIntake | null>(null);
   /** Edit plan opens on the safety answers instead of its first step. */
   const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
@@ -284,6 +287,12 @@ export function App() {
     setPlan(existingPlan);
     setNonce((n) => n + 1);
   }, []);
+
+  const onCleared = () => {
+    // Clearing the workout history takes the one in progress with it.
+    if (!readUnfinished()) closeRun();
+    void onDataCleared();
+  };
 
   // What another device or tab saved, taken in while this one is open.
   useEffect(() => onStoreArrived(() => void onDataCleared()), [onDataCleared]);
@@ -433,13 +442,13 @@ export function App() {
   }, []);
 
   const onWizardComplete = useCallback(
-    async (created: Plan, body: WizardBody) => {
+    async (created: Plan, body: WizardBody, seen: CommitContext["seen"]) => {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/workout history is separate and
       // untouched).
       const outgoing = await latestPlan();
       if (outgoing) await archivePlan(outgoing);
-      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen: planEditor });
+      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen });
       // Coach continuity: the plan swap is a new episode on an unbroken
       // history — record it so the coach references the archive, not confusion.
       // Never throws: a failed write is reported to the user inside remember().
@@ -453,21 +462,21 @@ export function App() {
       setNonce((n) => n + 1);
       setTab(START_TAB);
     },
-    [planEditor, profile, goals],
+    [profile, goals],
   );
 
   // Edit-mode, non-forking change: modify the current plan in place (keep id,
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: PlanEdit) => {
+    async (body: WizardBody, patch: PlanEdit, seen: CommitContext["seen"]) => {
       if (!planEditor) return;
       const stored = await latestPlan();
       if (stored?.id === planEditor.id) {
         const res = await modifyPlanInPlace(stored, body, patch, {
           currentProfile: profile,
           currentGoals: goals,
-          seen: planEditor,
+          seen,
         });
         if (res.profile) setProfile(res.profile);
         setGoals(res.goals);
@@ -484,11 +493,13 @@ export function App() {
     [planEditor, profile, goals],
   );
 
-  /** Open the wizard to build a brand-new plan (no plan to edit). */
-  const startNewPlan = useCallback(() => {
+  /** Open the wizard to build a brand-new plan (no plan to edit). One from another
+   *  device can have arrived by now: its safety answers are the person's. */
+  const startNewPlan = useCallback(async () => {
     leaveRunner();
     setSettingsOpen(false);
     setPlanEditor(null);
+    setStoredAnswers((await latestPlan().catch(() => null))?.safety ?? null);
     setPlanWizardOpen(true);
   }, [leaveRunner]);
 
@@ -508,7 +519,7 @@ export function App() {
     setCheckinOpen(false);
     setCoachInitialPrompt(null);
     if (plan) editPlan();
-    else startNewPlan();
+    else void startNewPlan();
     setAtAnswers(true);
   }, [plan, editPlan, startNewPlan]);
 
@@ -552,7 +563,7 @@ export function App() {
         before={agreementBefore()}
         withdrawal={withdrawal}
         onRetryWithdrawal={saveWithdrawal}
-        onDataCleared={() => void onDataCleared()}
+        onDataCleared={onCleared}
         onAgree={() => {
           setWithdrawal("saved");
           const chatAsked = chatAfterKeep.current;
@@ -596,6 +607,7 @@ export function App() {
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            answers={storedAnswers}
             atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
@@ -833,11 +845,7 @@ export function App() {
           onSave={onSaveGoals}
           onPlanChange={setPlan}
           onEditPlan={editPlan}
-          onDataCleared={() => {
-            // Clearing the workout history takes the one in progress with it.
-            if (!readUnfinished()) closeRun();
-            return onDataCleared();
-          }}
+          onDataCleared={onCleared}
           onWithdrawHealthConsent={withdrawCollection}
           onAllowChat={() => openChatAsk(false)}
         />

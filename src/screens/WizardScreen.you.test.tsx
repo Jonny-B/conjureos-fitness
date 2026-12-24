@@ -3,11 +3,12 @@
  *  is chosen is said to a screen reader (bug hunt D8 L25, L27). */
 import { act } from "react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { getRepository } from "../data/repository";
 import { isAssumedWeight } from "../features/calories";
-import { mergeBodyIntoProfile, type PlanEdit, type WizardBody } from "../features/plan/planService";
+import { mergeBodyIntoProfile, type CommitContext, type PlanEdit, type WizardBody } from "../features/plan/planService";
 import { isGiven } from "../features/profile";
-import { button, field, freshDevice, mount, tap, text, typeIn, unmount } from "../testing/screen";
-import { DEFAULT_PROFILE, type Plan, type Profile } from "../types";
+import { button, field, freshDevice, mount, tap, text, typeIn, unmount, until } from "../testing/screen";
+import { DEFAULT_PROFILE, type Plan, type Profile, type SafetyIntake } from "../types";
 import { WizardScreen } from "./WizardScreen";
 
 const PLAN = {
@@ -16,7 +17,7 @@ const PLAN = {
   liability: { acknowledged: true, acceptedAt: "2026-07-01T00:00:00Z" }, createdAt: "2026-07-01T00:00:00Z",
 } as unknown as Plan;
 
-const onModify = vi.fn<(body: WizardBody, patch: PlanEdit) => void>();
+const onModify = vi.fn<(body: WizardBody, patch: PlanEdit, seen: CommitContext["seen"]) => void>();
 beforeEach(() => void freshDevice());
 afterEach(async () => {
   await unmount();
@@ -116,4 +117,68 @@ it("the buttons say what they are and which is chosen", async () => {
   await tap("Continue");
   const days = document.querySelector('[role="group"][aria-label="Workout days per week"]')!;
   expect([...days.querySelectorAll("button")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent)).toEqual(["3"]);
+});
+
+// Merge review 2, M1 and M2: another device may have changed what this one has open.
+describe("what was answered before", () => {
+  const YES = { ...PLAN.safety, ageBand: "60_plus", pregnant: true, injuries: ["knee"], times: { pregnant: "2026-07-01T00:00:00Z" } } as SafetyIntake;
+  const ME: Profile = { ...DEFAULT_PROFILE, age: 71, sex: "female", weightKg: 82, heightCm: 171, experienceLevel: "beginner" };
+  const box = (words: string) => [...document.querySelectorAll("label")].find((l) => l.textContent!.includes(words))!.querySelector("input")!;
+  /** The plan someone pregnant has. */
+  const REST = { ...PLAN, mode: "logging_only", safety: YES } as Plan;
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x)) as unknown;
+
+  it("is in the safety check of a new plan, which passes on what it opened with", async () => {
+    const onComplete = vi.fn();
+    await mount(<WizardScreen profile={ME} answers={YES} onComplete={onComplete} />);
+    await tap("I understand");
+    await tap("Continue");
+    expect(field("Age").value).toBe("71");
+    expect(box("Pregnant").checked).toBe(true);
+    expect(box("A heart condition").checked).toBe(false);
+    expect(button("Knee")!.getAttribute("aria-pressed")).toBe("true");
+    await tap("Continue");
+    await tap("Build my plan");
+    await until(() => expect(button("Start plan")).toBeDefined());
+    await tap("Start plan");
+    const [plan, body, seen] = onComplete.mock.calls[0]!;
+    expect(plan.safety).toMatchObject({ pregnant: true, injuries: ["knee"] });
+    expect(plain(body)).toEqual({});
+    expect(seen).toMatchObject({ safety: { pregnant: true, cardiacFlag: false, injuries: ["knee"], ageBand: "60_plus" } });
+  });
+
+  it("is not guessed for someone new: every box is empty, and nothing was seen", async () => {
+    await open(null, null);
+    expect(field("Age").value).toBe("");
+    expect([...document.querySelectorAll<HTMLInputElement>(".sheet-body input[type=checkbox], main input[type=checkbox]")].some((b) => b.checked)).toBe(false);
+    expect(button("Knee")!.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("only what was changed here is passed on", async () => {
+    await open(ME, REST);
+    expect(plain(await save())).toEqual({});
+    await unmount();
+    onModify.mockReset();
+    await open(ME, REST);
+    await typeIn(field("Weight"), "80");
+    await choose("male");
+    expect(plain(await save())).toEqual({ sex: "male", weightKg: 80 });
+    expect(onModify.mock.calls[0]![2]).toMatchObject({ safety: { pregnant: true, ageBand: "60_plus" } });
+  });
+
+  it("an age that does not fit the answer about it is asked again, and not offered", async () => {
+    await open(ME, { ...PLAN, safety: { ...YES, ageBand: "under_18" } });
+    expect(field("Age").value).toBe("");
+    expect(button("I’m 71")).toBeUndefined();
+    await unmount();
+    await open({ ...ME, age: 17 }, { ...PLAN, safety: YES });
+    expect(field("Age").value).toBe("");
+  });
+
+  it("the latest weigh-in is shown, and is no weight typed here", async () => {
+    await (await getRepository()).upsertWeight({ date: "2026-07-02", weightKg: 79 });
+    await open(ME);
+    expect(field("Weight").value).toBe("79");
+    expect(plain(await save())).toEqual({ weighedKg: 79 });
+  });
 });

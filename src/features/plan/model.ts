@@ -8,12 +8,14 @@
 
 import type {
   ExperienceLevel,
+  Plan,
   PlanGoal,
   PlanMode,
   SafetyIntake,
   Sex,
   WorkoutProgram,
 } from "../../types";
+import { requiresLoggingOnly } from "../safety/intakeGate";
 
 /** Everything the wizard gathers before generating a plan. */
 export interface PlanInput {
@@ -80,6 +82,12 @@ export function kcalFloor(sex: Sex | undefined): number {
 /** Whether this mode tracks food (and therefore needs a calorie target). */
 export function modeTracksFood(mode: PlanMode): boolean {
   return mode === "eat_better" || mode === "both";
+}
+
+/** Whether this plan has a daily calorie target. Its safety answers can rule one
+ *  out after it was made, also from another device. */
+export function planTracksFood(plan: Pick<Plan, "mode" | "safety">): boolean {
+  return modeTracksFood(plan.mode) && !(plan.safety && requiresLoggingOnly(plan.safety));
 }
 
 /** Whether this mode prescribes workouts. */

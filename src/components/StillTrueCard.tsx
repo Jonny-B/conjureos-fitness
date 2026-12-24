@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { useNoDoubleTap } from "../hooks/useNoDoubleTap";
-import type { Plan, SafetyIntake } from "../types";
+import type { Plan } from "../types";
 import { droppedAnswers, type DroppedAnswers } from "../features/plan/droppedAnswers";
-import { saveSafetyAnswer } from "../features/plan/planService";
+import { saveSafetyAnswer, type SafetyQuestion } from "../features/plan/planService";
 import { editCoachHistory, settleTold } from "../features/coach/thread";
 import { injuryName } from "../features/safety/injuryExclusions";
 
 interface Question {
   ask: string;
-  yes: (s: SafetyIntake) => SafetyIntake;
+  about: SafetyQuestion;
   /** What is left to ask once this one is answered. */
   rest?: DroppedAnswers;
 }
@@ -21,19 +21,19 @@ function firstQuestion(open: DroppedAnswers | null): Question | null {
   if (id)
     return {
       ask: `Is your ${injuryName(id)} still something to work around?`,
-      yes: (s) => ({ ...s, injuries: [...new Set([...(s?.injuries ?? []), id])] }),
+      about: `injury:${id}`,
       rest: left({ ...open, injuries: others }),
     };
   if (open.pregnant)
     return {
       ask: "Are you pregnant or recently postpartum?",
-      yes: (s) => ({ ...s, pregnant: true }),
+      about: "pregnant",
       rest: left({ ...open, pregnant: false }),
     };
   if (open.cardiacFlag)
     return {
       ask: "Do you have a heart condition, or has a doctor told you to be careful with exercise?",
-      yes: (s) => ({ ...s, cardiacFlag: true }),
+      about: "cardiacFlag",
     };
   return null;
 }
@@ -63,10 +63,10 @@ export function StillTrueCard({
   useNoDoubleTap(question?.ask ?? "");
   if (!question) return null;
 
-  const answer = async (put: Question["yes"]) => {
+  const answer = async (yes: boolean) => {
     setBusy(true);
     try {
-      const next = await saveSafetyAnswer(plan, put, question.rest);
+      const next = await saveSafetyAnswer(plan, question.about, yes, question.rest);
       // The Coach tab does not ask again what was answered here.
       if (open?.told && !question.rest) void editCoachHistory(settleTold);
       setOpen(question.rest ?? null);
@@ -85,10 +85,10 @@ export function StillTrueCard({
           : "An earlier plan had this and this one does not. The app may have dropped it when your plan was changed, so we ask once."}
       </p>
       <div className="unfinished-actions">
-        <button className="btn" disabled={busy} onClick={() => void answer(question.yes)}>
+        <button className="btn" disabled={busy} onClick={() => void answer(true)}>
           Yes
         </button>
-        <button className="btn" disabled={busy} onClick={() => void answer((s) => s)}>
+        <button className="btn" disabled={busy} onClick={() => void answer(false)}>
           No
         </button>
       </div>

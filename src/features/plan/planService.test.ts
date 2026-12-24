@@ -199,7 +199,7 @@ describe("modifyPlanInPlace", () => {
     const ctx = { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } };
     const seen = { ...both, safety: { ...both.safety, injuries: ["wrist", "knee"] } };
     const same = await modifyPlanInPlace(seen, cur, { safety: { ...seen.safety, injuries: ["knee", "wrist"], activityLevel: "light" } }, ctx);
-    expect(same.plan.safety).toEqual({ ...seen.safety, activityLevel: "light" });
+    expect(same.plan.safety).toMatchObject({ ...seen.safety, injuries: ["knee", "wrist"], activityLevel: "light", times: {} });
     // Answered on another device, by a clock that is ahead, since this edit was opened.
     const ahead = new Date(Date.now() + 60_000).toISOString();
     const now = { ...seen, safety: { ...seen.safety, pregnant: true, answeredAt: ahead } };

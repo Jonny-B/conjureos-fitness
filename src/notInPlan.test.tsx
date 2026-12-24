@@ -140,7 +140,7 @@ describe("told to the coach (M3)", () => {
     await tap("Plan");
     await tap("No");
     const at = expect.any(String);
-    expect(await stored()).toEqual({ ...PLAN, safety: { ...SAFETY, answeredAt: at }, safetyAskedAt: at });
+    expect(await stored()).toEqual({ ...PLAN, safety: { ...SAFETY, answeredAt: at, times: { pregnant: at } }, safetyAskedAt: at });
     await tap("Coach");
     expect(asks()).toHaveLength(0);
     await tell("I think I'm pregnant after all");

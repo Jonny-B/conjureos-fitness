@@ -167,6 +167,9 @@ async function buildGroup(
   return base;
 }
 
+/** The safety answers a group is written for, whenever each was given. */
+const saidIn = ({ safety: s }: Plan): string => JSON.stringify([s?.ageBand, s?.pregnant, s?.cardiacFlag, [...(s?.injuries ?? [])].sort()]);
+
 /**
  * Advance to the next group once the current one is complete. Returns a NEW
  * plan (the caller persists it), or the same plan when the current group isn't
@@ -198,7 +201,7 @@ export async function advanceToNextGroup(
   const base = now.program;
   if (!base || currentGroup(base) !== cur || !isGroupComplete(base, cur)) return now;
   // Written for other safety answers than the ones that hold now.
-  if (existing.length === 0 && JSON.stringify(now.safety) !== JSON.stringify(plan.safety)) return now;
+  if (existing.length === 0 && saidIn(now) !== saidIn(plan)) return now;
 
   // Retention: keep the templates (latest eval + latest training groups) and
   // the new group; drop older training clutter. Dedup by id.

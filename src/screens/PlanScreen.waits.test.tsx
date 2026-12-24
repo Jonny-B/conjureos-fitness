@@ -161,6 +161,15 @@ describe("a plan with workouts whose answers mean none (review 2 M1)", () => {
     expect(started).toEqual([]);
   });
 
+  it("shows no daily targets, though it was made with some (merge review 2 M1)", async () => {
+    const targets = { dailyCalories: 1800, proteinG: 120, carbsG: 180, fatG: 60 };
+    await open({ ...PLAN, mode: "both", targets });
+    expect(text()).toContain("Daily targets");
+    await unmount();
+    await open({ ...gated, mode: "both", targets });
+    expect(text()).not.toContain("Daily targets");
+  });
+
   it("has no next group to start", async () => {
     const done = structuredClone(gated);
     for (const w of done.program!.workouts) w.completedAt = AT;

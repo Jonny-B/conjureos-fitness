@@ -41,6 +41,8 @@ async function open(now: Plan, past: Plan[]) {
   await mount(<Tab from={now} />);
 }
 const answeredAt = expect.any(String) as unknown as string;
+/** Each of these answers has its own time. */
+const times = (...questions: string[]) => ({ answeredAt, times: Object.fromEntries(questions.map((q) => [q, answeredAt])) });
 const stored = async () => (await getRepository()).getPlan();
 const KNEE = "Is your knee still something to work around?";
 
@@ -61,7 +63,7 @@ describe("an injury the plan before had", () => {
   it("no leaves the plan as it is, and is not asked again", async () => {
     await open(plan("now"), [plan("before", { injuries: ["knee"] })]);
     await tap("No");
-    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, answeredAt }, safetyAsked: true, safetyAskedAt: answeredAt });
+    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...times("injury:knee") }, safetyAsked: true, safetyAskedAt: answeredAt });
     await unmount();
     await mount(<Tab from={(await stored())!} />);
     expect(text()).not.toContain(KNEE);
@@ -111,7 +113,7 @@ describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", 
     await open(plan("now"), [plan("before", had, { mode: "logging_only" })]);
     expect(text()).toContain(ask);
     await tap("Yes");
-    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...had, answeredAt }, safetyAsked: true, safetyAskedAt: answeredAt });
+    expect(await stored()).toEqual({ ...plan("now"), safety: { ...SAFETY, ...had, ...times(Object.keys(had)[0]!) }, safetyAsked: true, safetyAskedAt: answeredAt });
     expect(text()).toContain("a plan without workouts");
     expect(button(/^Legs/)!.disabled).toBe(true);
     // The app is closed without going on: the answer and the wait are still there.
@@ -129,7 +131,7 @@ describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", 
     await tap("Yes");
     expect((await stored())!.safety.injuries).toEqual(["knee"]);
     await tap("Yes");
-    expect((await stored())!.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true, answeredAt });
+    expect((await stored())!.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true, ...times("injury:knee", "pregnant") });
     expect((await stored())!.safetyAsked).toBeUndefined();
     await unmount();
     await mount(<Tab from={(await stored())!} />);
@@ -138,7 +140,7 @@ describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", 
     expect(text()).toContain(HEART);
     await tap("No");
     const last = (await stored())!;
-    expect(last.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true, answeredAt });
+    expect(last.safety).toEqual({ ...SAFETY, injuries: ["knee"], pregnant: true, ...times("injury:knee", "pregnant", "cardiacFlag") });
     expect(last).toMatchObject({ safetyAsked: true });
     expect(last).not.toHaveProperty("safetyOpen");
     expect(text()).not.toContain(HEART);
@@ -153,6 +155,13 @@ describe("an answer is kept the moment it is tapped (bug hunt D8 review 2 M1)", 
     expect((await stored())!.program!.workouts[0]!.completedAt).toBe("2026-12-20T10:00:00.000Z");
     expect((await stored())!.safety.injuries).toEqual(["knee"]);
   });
+});
+
+it("a no counts when the other device's yes arrived after the question was drawn", async () => {
+  await open(plan("now"), [plan("before", { pregnant: true })]);
+  await (await getRepository()).savePlan(plan("now", { pregnant: true, answeredAt: "2026-12-20T10:00:00.000Z" }));
+  await tap("No");
+  expect((await stored())!.safety.pregnant).toBe(false);
 });
 
 describe("nothing is asked", () => {

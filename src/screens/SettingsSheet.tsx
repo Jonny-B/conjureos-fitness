@@ -122,15 +122,16 @@ export function SettingsSheet({
   // Units is a display preference — apply + persist it the instant it's tapped
   // (not only on Save, which is easy to miss), so the choice can never be lost
   // by closing the sheet. The profile is read from the store first: App's copy
-  // can be missing while a stored one exists, and a DEFAULT profile saved over it
-  // once reverted real stats. With none stored, the choice is saved on a default
-  // one, marked so that nothing takes its numbers for the person's.
+  // can be missing, or from before another device's change, and a DEFAULT profile
+  // saved over a stored one once reverted real stats. With none stored, the choice
+  // is saved on a default one, marked so that nothing takes its numbers for the
+  // person's.
   const setUnits = async (u: Profile["units"]) => {
     if (u === units) return;
     setUnitsState(u);
     try {
       const repo = await getRepository();
-      const next: Profile = { ...(profile ?? (await repo.getProfile()) ?? { ...DEFAULT_PROFILE, placeholderStats: true }), units: u };
+      const next: Profile = { ...((await repo.getProfile()) ?? profile ?? { ...DEFAULT_PROFILE, placeholderStats: true }), units: u };
       await repo.saveProfile(next);
       onSave(goals, next);
     } catch (err) {

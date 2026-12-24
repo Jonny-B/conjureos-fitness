@@ -7,7 +7,7 @@ import { getRepository } from "../data/repository";
 import { todayISO } from "../features/diary";
 import { bmi } from "../features/goals";
 import { benchmarkProgress, lowerIsBetter } from "../features/plan/program";
-import { modeTracksFood } from "../features/plan/model";
+import { planTracksFood } from "../features/plan/model";
 import { ruledOutIn, type RuledOut } from "../features/plan/refit";
 import {
   currentGroup,
@@ -127,7 +127,7 @@ export function PlanScreen({
           onPlanChange={onPlanChange}
         />
       )}
-      {plan && modeTracksFood(plan.mode) && (
+      {plan && planTracksFood(plan) && (
         <PlanTargetsSection plan={plan} goals={goals} onPlanChange={onPlanChange} />
       )}
       {plan && (plan.weeklyExerciseDays ?? 0) > 0 && (

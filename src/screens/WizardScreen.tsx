@@ -36,7 +36,7 @@ import { createPlan, regenerateProgram, type CreatePlanResult, type PlanStage } 
 import { getRepository } from "../data/repository";
 import type { PlanInput } from "../features/plan/model";
 import { modeHasWorkouts, modeTracksFood } from "../features/plan/model";
-import type { PlanEdit, WizardBody } from "../features/plan/planService";
+import type { CommitContext, PlanEdit, WizardBody } from "../features/plan/planService";
 import { decidePlanEdit } from "../features/plan/planService";
 import { refitPlan } from "../features/plan/refit";
 import type { ExerciseSet, ProgramWorkout } from "../types";
@@ -47,7 +47,8 @@ type Step = "disclaimer" | "mode" | "safety" | "inputs" | "review";
 const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
 
 interface Props {
-  onComplete: (plan: Plan, body: WizardBody) => void;
+  /** `body`: only what was changed here. `seen`: the safety check as it opened. */
+  onComplete: (plan: Plan, body: WizardBody, seen: CommitContext["seen"]) => void;
   onClose?: () => void;
   units?: Profile["units"];
   /**
@@ -66,10 +67,12 @@ interface Props {
    * workout progress, recompute calories). Absent → create mode as before.
    */
   editPlan?: Plan | null;
+  /** The safety answers stored now, for a plan that is not an edit of one. */
+  answers?: SafetyIntake | null;
   /** Edit mode: open on the safety answers, which is what they came to change. */
   atAnswers?: boolean;
   /** Commit an in-place modification (edit mode, non-forking change). */
-  onModify?: (body: WizardBody, patch: PlanEdit) => void;
+  onModify?: (body: WizardBody, patch: PlanEdit, seen: CommitContext["seen"]) => void;
 }
 
 const MODE_CARDS: { mode: PlanMode; title: string; blurb: string; recommended?: boolean }[] = [
@@ -122,7 +125,7 @@ const EATER_ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
  * plan or patches the existing one — which is why edit mode needs `onModify`
  * alongside `onComplete`.
  */
-export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, atAnswers, onModify }: Props) {
+export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, answers, atAnswers, onModify }: Props) {
   const editMode = !!editPlan;
   // In edit mode the liability was already acked on the original plan, so skip
   // the disclaimer gate and open on the first real question.
@@ -149,9 +152,15 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // Step 2 (safety intake) — age is a number now; the band is derived.
   // Prefill every body-stat field the person gave before; the rest is asked,
   // never filled in for them.
-  const given = editPlan?.safety;
+  const given = editPlan ? editPlan.safety : answers;
   const own = <K extends BodyStat>(stat: K) => (isGiven(profile, stat) ? profile![stat] : undefined);
-  const [age, setAge] = useState<number | undefined>(own("age"));
+  // An age that does not fit what they answered last about being under 18 is asked again.
+  const ageFits = !!profile && (!given || (given.ageBand === "under_18") === profile.age < 18);
+  const [age, setAge] = useState<number | undefined>(ageFits ? own("age") : undefined);
+  // What the boxes open with. The age in its box is an answer that was shown too.
+  const [answered] = useState((): Partial<SafetyIntake> | null =>
+    given || age != null ? { ...given, ageBand: age == null ? undefined : ageToBand(age) } : null,
+  );
   const [pregnant, setPregnant] = useState(given?.pregnant ?? false);
   const [cardiacFlag, setCardiacFlag] = useState(given?.cardiacFlag ?? false);
   const [injuries, setInjuries] = useState<Set<string>>(new Set(given?.injuries));
@@ -180,17 +189,24 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // real measurement) over the profile's stored number, so seed from it when
   // present — but never stomp a value the user has already typed in the wizard.
   const weightTouched = useRef(false);
+  const [weighedKg, setWeighedKg] = useState<number>();
   useEffect(() => {
     let alive = true;
     (async () => {
       const repo = await getRepository();
       const ws = await repo.listWeights();
-      if (alive && ws.length && !weightTouched.current) setWeightKg(ws[0]!.weightKg);
+      if (!alive || !ws.length) return;
+      setWeighedKg(ws[0]!.weightKg);
+      if (!weightTouched.current) setWeightKg(ws[0]!.weightKg);
     })();
     return () => {
       alive = false;
     };
   }, []);
+  // What was there when this opened. What still reads so was not given here, and
+  // another device may have changed it since.
+  const [opened] = useState({ profile, seen: answered && { safety: answered, safetyOpen: editPlan?.safetyOpen }, age, sex, heightCm, weightKg, units: unitPref });
+  const changed = <T,>(is: T, was: T): T | undefined => (is === was ? undefined : is);
   // Step 4 (review)
   const [preview, setPreview] = useState<CreatePlanResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -330,19 +346,18 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
-  /** The body stats to reconcile into the profile on commit (shared by the
-   *  new-plan and modify-in-place paths). */
+  /** The body stats changed here, to reconcile into the profile on commit (shared
+   *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    sex,
-    heightCm: tracksFood ? heightCm : undefined,
-    weightKg,
-    goalWeightKg: tracksFood && direction !== "maintain" ? goalWeightKg : undefined,
-    age,
-    ageBand,
-    activityLevel: effectiveActivity,
-    experienceLevel: hasWorkouts ? experienceLevel : undefined,
-    direction: tracksFood ? direction : undefined,
-    units: unitPref,
+    sex: changed(sex, opened.sex),
+    heightCm: tracksFood ? changed(heightCm, opened.heightCm) : undefined,
+    ...(weightTouched.current ? { weightKg: changed(weightKg, opened.weightKg) } : { weighedKg }),
+    goalWeightKg: tracksFood && direction !== "maintain" ? changed(goalWeightKg, opened.profile?.goalWeightKg) : undefined,
+    age: changed(age, opened.age),
+    activityLevel: changed(effectiveActivity, opened.profile?.activityLevel),
+    experienceLevel: hasWorkouts ? changed(experienceLevel, opened.profile?.experienceLevel) : undefined,
+    direction: tracksFood ? changed(direction, opened.profile?.direction) : undefined,
+    units: changed(unitPref, opened.units),
   });
 
   /** Save once, however often the button is pressed: a second Start plan
@@ -370,7 +385,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       // store it as absent rather than a zero target.
       ...(!hasWorkouts && weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    void saveOnce(() => onComplete(plan, buildBody()));
+    void saveOnce(() => onComplete(plan, buildBody(), opened.seen));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */
@@ -381,7 +396,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         durationWeeks: weeksBetween(startDate, endDate),
         ...(hasWorkouts ? { daysPerWeek } : { weeklyExerciseDays }),
         safety: intake,
-      }),
+      }, opened.seen),
     );
   };
 
@@ -469,7 +484,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <>
               <p className="muted small">Your age is needed: it decides what kind of plan is safe for you.</p>
               {/* Kept from before it was noted who gave it: theirs only if they say so. */}
-              {editMode && profile && (
+              {editMode && profile && ageFits && (
                 <button type="button" className="btn age-same" onClick={() => setAge(profile.age)}>
                   I’m {profile.age}
                 </button>

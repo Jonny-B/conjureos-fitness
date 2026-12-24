@@ -63,8 +63,15 @@ beforeEach(async () => {
   __resetRepository();
   complete.mockClear();
   complete.mockResolvedValue("{}");
-  await (await getRepository()).savePlan(structuredClone(OLD));
+  await start(OLD);
 });
+
+/** This plan and no other: a safety answer that is stored stays through a save. */
+async function start(plan: Plan): Promise<void> {
+  const repo = await getRepository();
+  await repo.clearPlan();
+  await repo.savePlan(structuredClone(plan));
+}
 
 describe("ruledOutIn", () => {
   it("names the changes refitPlan makes and the workouts that wait", () => {
@@ -130,7 +137,7 @@ describe("until the person says OK", () => {
   it("a finished workout is still kept and ticked, and the AI's turn waits", async () => {
     const plan = structuredClone(OLD);
     delete plan.program!.workouts[2]!.completedAt;
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     for (const id of ["1", "2"]) await (await getRepository()).saveWorkoutSession(session(id));
     const after = await recordSessionAndAdapt(plan, session("3"), { programWorkoutId: "Legs" });
     expect(complete).not.toHaveBeenCalled();
@@ -148,7 +155,7 @@ describe("answers that mean no workouts, on a plan that has them (review 2 M1)",
     const plan = structuredClone(OLD);
     plan.safety = { ...plan.safety, injuries: [], ...said };
     plan.program!.calibrationDue = true;
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     const r = ruledOutIn(plan)!;
     expect(r.noWorkouts).toBe(true);
     expect([...r.waiting]).toEqual(["Test", "Upper", "Legs"]);
@@ -182,7 +189,7 @@ describe("OK", () => {
   it("saves nothing the person has not read: the stored plan changed meanwhile", async () => {
     const other = structuredClone(OLD);
     other.program!.workouts[2]!.workout.exercises.push({ id: "x", name: "Pull-ups", sets: [set(5)] });
-    await (await getRepository()).savePlan(structuredClone(other));
+    await start(other);
     expect(await fitPlanToSafety(OLD, LIST)).toEqual(other);
     expect(await stored()).toEqual(other);
   });
@@ -205,7 +212,7 @@ describe("sizing the workouts to the first result (nit 5)", () => {
   it("is marked when the result is saved, and unmarked once it is done", async () => {
     const seen: Plan[] = [];
     const plan = fresh();
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     const after = await recordSessionAndAdapt(plan, tested, { programWorkoutId: "Test", onSaved: (p) => seen.push(p) });
     expect(seen[0]!.program!.calibrationDue).toBe(true);
     expect(complete).toHaveBeenCalledTimes(1);
@@ -217,7 +224,7 @@ describe("sizing the workouts to the first result (nit 5)", () => {
     const plan = fresh();
     plan.program!.benchmarks[0]!.baseline = 22;
     plan.program!.calibrationDue = true;
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     complete.mockResolvedValue(JSON.stringify({ summary: "x", changes: [{ op: "setReps", exerciseKey: "squats", reps: 6 }] }));
     const [a, b] = await Promise.all([calibrateIfDue(plan), calibrateIfDue(plan)]);
     expect(complete).toHaveBeenCalledTimes(1);
@@ -232,7 +239,7 @@ describe("sizing the workouts to the first result (nit 5)", () => {
     const plan = fresh();
     plan.program!.benchmarks[0]!.baseline = 22;
     plan.program!.calibrationDue = true;
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     complete.mockResolvedValueOnce("Sorry, I can't do that.");
     const next = await calibrateIfDue(plan);
     expect(next!.program!.calibrationDue).toBeUndefined();
@@ -244,13 +251,13 @@ describe("sizing the workouts to the first result (nit 5)", () => {
     const plan = fresh();
     plan.program!.benchmarks[0]!.baseline = 22;
     plan.program!.calibrationDue = true;
-    await (await getRepository()).savePlan(structuredClone(plan));
+    await start(plan);
     complete.mockRejectedValueOnce(new Error("offline"));
     expect((await calibrateIfDue(plan))!.program!.calibrationDue).toBe(true);
     expect((await stored())!.program!.calibrationDue).toBe(true);
 
     const waiting = { ...plan, safety: { ...plan.safety, injuries: ["shoulder"] } };
-    await (await getRepository()).savePlan(structuredClone(waiting));
+    await start(waiting);
     complete.mockClear();
     expect((await calibrateIfDue(waiting))!.program!.calibrationDue).toBe(true);
     expect(complete).not.toHaveBeenCalled();
