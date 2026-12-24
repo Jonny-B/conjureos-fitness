@@ -3,18 +3,18 @@
  *
  * Each item wipes ONE history: the food diary, weight history, workout history
  * (sessions + daily check-offs), coach conversation + memory, or archived
- * plans. "Everything" runs the lot. Deliberately NOT touched: the profile,
- * settings/units, and the ACTIVE plan — those aren't histories, and the cog
- * already has "Start a new plan" for replacing the plan itself.
+ * plans. "Clear all history" runs the lot. The profile, units and the notes on
+ * how to do an exercise aren't histories; only "Delete everything" removes those.
  *
- * A clear that did not happen throws, so the row never says it did; clearing
- * everything still tries every store first. Clearing an already-empty history
- * is a no-op.
+ * A failure in one store never blocks the others, and is always reported:
+ * nothing says "Cleared" while part of it is still stored. Clearing an
+ * already-empty history is a no-op.
  */
 
 import { getRepository } from "../data/repository";
 import { brokenCopy, vfs } from "../bridge/vfs";
-import { clearUnfinished } from "./unfinished";
+import { CUSTOM_FOODS_PATH } from "./foods/customFoods";
+import { clearUnfinished, readUnfinished } from "./unfinished";
 import { COACH_AND_WORKOUTS_ENABLED, NUTRITION_ENABLED } from "./flags";
 
 /** One independently clearable slice of the user's history. */
@@ -49,6 +49,27 @@ export const HISTORY_ITEMS: { kind: HistoryKind; label: string; desc: string }[]
   { kind: "planHistory", label: "Past plans", desc: "Only the archive of previous plans" },
 ];
 
+/** Run every step, past any that fails, then reject if one did. */
+async function every(...steps: (() => Promise<void>)[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const step of steps) await step().catch((err) => errors.push(err));
+  if (errors.length) throw errors[0];
+}
+
+/** The same for named steps, giving back the names of what is still stored. */
+async function whatIsLeft(steps: [label: string, step: () => Promise<void>][]): Promise<string[]> {
+  const left: string[] = [];
+  for (const [label, step] of steps) {
+    try {
+      await step();
+    } catch (err) {
+      console.error("[conjure-fitness] could not delete:", label, err);
+      left.push(label);
+    }
+  }
+  return left;
+}
+
 /** Delete a file, and a broken one set aside for it. One that is not there is
  *  cleared already. */
 async function rm(path: string): Promise<void> {
@@ -58,23 +79,6 @@ async function rm(path: string): Promise<void> {
     } catch (err) {
       if (await vfs.exists(p)) throw err;
     }
-  }
-}
-
-/** Whether the app holds anything to clear, here or in the account's file, which
- *  is not taken in without the agreement. When that cannot be told, it says yes. */
-export async function hasHistory({ onlyHere = false } = {}): Promise<boolean> {
-  try {
-    const repo = await getRepository();
-    if ((await repo.getPlan()) || (await repo.listWeights()).length || (await repo.listWorkoutSessions(1)).length) return true;
-    if (!onlyHere && (await vfs.exists("store.json"))) {
-      const file = JSON.parse(await vfs.read("store.json")) as Partial<Record<"plan" | "weights" | "workoutSessions", { length?: number }>>;
-      if (file.plan || file.weights?.length || file.workoutSessions?.length) return true;
-    }
-    for (const f of ["coach.json", "coach-chat.json", "plan-archive.json"]) if (await vfs.exists(f)) return true;
-    return false;
-  } catch {
-    return true;
   }
 }
 
@@ -118,8 +122,9 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
     case "plan":
       // The ACTIVE plan. Nothing here used to clear it — "Past plans" only ever
       // removed the archive — so a user who cleared everything still landed on
-      // the Plan tab with their old plan intact.
-      await repo.clearPlan();
+      // the Plan tab with their old plan intact. Its daily targets were copied
+      // into the stored goals.
+      await every(() => repo.clearPlan(), () => repo.clearGoals());
       // The trainer's memory is a narrative ABOUT the plan, so it goes with
       // it — and while the coach is paused its own row is hidden, making this
       // the only way to reach the stale text. The chat thread is deliberately
@@ -130,16 +135,70 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
   }
 }
 
-/** Clear every history above (plus the food-lookup cache, which is derived
- *  data and pointless to keep once the diary is gone). One that cannot be
- *  cleared does not stop the rest; it rejects at the end. */
-export async function clearAllHistories(): Promise<void> {
-  const failed: unknown[] = [];
-  for (const clear of [...HISTORY_ITEMS.map((i) => () => clearHistory(i.kind)), () => rm("food-cache.json")]) {
-    await clear().catch((err) => failed.push(err));
-  }
-  if (failed.length) throw failed[0];
+/** Clear every history above, with the foods looked up. Returns the names of
+ *  what could not be cleared. */
+export function clearAllHistories(): Promise<string[]> {
+  return whatIsLeft([...historySteps(), ["Foods you looked up", () => rm(FOOD_CACHE)]]);
 }
+
+/**
+ * Delete everything the app keeps about the person: every history, the profile
+ * and units, and their notes on exercises. Returns the names of what could not
+ * be deleted.
+ *
+ * The records of what the person agreed to stay as they are. They hold no
+ * health data, and without them the app would ask again as if it had never been
+ * answered.
+ */
+export async function deleteEverything(): Promise<string[]> {
+  const repo = await getRepository();
+  return whatIsLeft([
+    ...historySteps(),
+    ["Profile and units", () => every(() => repo.clearProfile(), () => repo.clearGoals())],
+    ["Notes on exercises", async () => every(...(await explainers()).map((path) => () => rm(path)))],
+    // From before Conjure Fitness and Conjure Health were two apps.
+    ["Saved foods", () => every(() => rm(CUSTOM_FOODS_PATH), () => rm(FOOD_CACHE))],
+    ["Older copies of your files", async () => every(...(await conflictCopies()).map((name) => () => rm(name)))],
+  ]);
+}
+
+const FOOD_CACHE = "food-cache.json";
+
+/** ConjureOS keeps the losing copy of a file two devices changed beside it, as
+ *  `coach.json.conflict.<ms>` (`.conflict-<ms>` from older phones). */
+const conflictCopies = async (): Promise<string[]> =>
+  (await vfs.ls("")).filter((name) => /\.conflict[.-]\d+$/.test(name));
+
+/** What `features/explainers/resolve.ts` keeps: the person's own notes on how to
+ *  do an exercise, and the AI's answers. */
+async function explainers(): Promise<string[]> {
+  if (!(await vfs.ls("")).includes("explainers")) return [];
+  const paths: string[] = [];
+  for (const kind of await vfs.ls("explainers"))
+    for (const name of await vfs.ls(`explainers/${kind}`)) paths.push(`explainers/${kind}/${name}`);
+  return paths;
+}
+
+/** Whether the app keeps anything about the person, here or in the account's
+ *  files. When that cannot be told, it says yes. */
+export async function anythingStored(): Promise<boolean> {
+  try {
+    if (readUnfinished() || (await (await getRepository()).holdsAnything())) return true;
+    for (const f of ["coach.json", "coach-chat.json", "plan-archive.json", CUSTOM_FOODS_PATH, FOOD_CACHE])
+      if ((await vfs.exists(f)) || (await vfs.exists(brokenCopy(f)))) return true;
+    if ((await explainers()).length) return true;
+    // The store's copies it has looked into, and an agreement is not about them.
+    return (await conflictCopies()).some((name) => !/^store\.json|-consent\.json/.test(name));
+  } catch {
+    return true;
+  }
+}
+
+const historySteps = (): [string, () => Promise<void>][] =>
+  HISTORY_ITEMS.map(({ kind, label }) => [
+    visibleHistoryItems().find((i) => i.kind === kind)?.label ?? label,
+    () => clearHistory(kind),
+  ]);
 
 /** Slices belonging to the paused coach + workout features (see features/flags). */
 const PAUSED_KINDS: ReadonlySet<HistoryKind> = new Set<HistoryKind>(["workouts", "coach"]);

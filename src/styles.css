@@ -3143,7 +3143,6 @@ input[type="date"].text-input {
 }
 .reset-row-text { min-width: 0; }
 .reset-row-label { font-weight: 600; font-size: 13px; }
-.reset-failed { color: var(--cui-error); }
 .reset-btn {
   flex: 0 0 auto;
   min-width: 96px;

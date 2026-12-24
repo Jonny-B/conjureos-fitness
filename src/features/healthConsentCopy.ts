@@ -27,7 +27,7 @@ export const CONSENT_AGAIN: Record<"older" | "unread", string> = {
 };
 
 /** After it, while they are. */
-export const STILL_HERE = "Your plan and workouts are still here.";
+export const STILL_HERE = "What you saved before is still here.";
 
 /** One request to the AI: when it goes, what it carries, and the module that sends it. */
 export interface AiSend {

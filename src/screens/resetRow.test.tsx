@@ -69,7 +69,7 @@ const tap = async (label?: string) => {
 it("says it could not clear, and clears on another try", async () => {
   await tap();
   await tap();
-  expect(row().textContent).toContain("could not be cleared");
+  expect(row().textContent).toContain("Could not delete: Coach memory. Try again.");
   expect(row().textContent).not.toContain("Cleared");
   expect(files.has("coach.json")).toBe(true);
 
@@ -77,7 +77,7 @@ it("says it could not clear, and clears on another try", async () => {
   await tap();
   await tap();
   expect(row().textContent).toContain("Cleared ✓");
-  expect(row().textContent).not.toContain("could not");
+  expect(row().textContent).not.toContain("Could not");
   expect(files.has("coach.json")).toBe(false);
 });
 

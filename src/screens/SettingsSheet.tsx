@@ -78,9 +78,11 @@ export function SettingsSheet({
   const [chatAt, setChatAt] = useState<string | null | undefined>(undefined);
   const [chatWithdrawNotSaved, setChatWithdrawNotSaved] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
   useScrollLock();
-  // The program editor is its own dialog; these two are drawn here.
-  const { layer, dialog } = useDialog(view === "program" ? "Edit workouts" : "Settings", onClose);
+  // The program editor is its own dialog; these two are drawn here. Up until a
+  // delete has said how it went.
+  const { layer, dialog, close } = useDialog(view === "program" ? "Edit workouts" : "Settings", onClose, clearing);
 
   // Read from the file, and again after every answer given in this session
   // (the Chat sheet can be up over Settings).
@@ -193,7 +195,7 @@ export function SettingsSheet({
       <div className="sheet" {...dialog}>
         <header className="sheet-head">
           <h2>Settings</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={20} />
           </button>
         </header>
@@ -316,11 +318,15 @@ export function SettingsSheet({
           {/* Reset shown inline (no expand-in-place): the sheet is bottom-anchored,
               so a growing dropdown pushed the whole sheet up — jarring. */}
           <div className="section-label">Reset health data</div>
-          <ResetHealthData onDataCleared={onDataCleared} />
+          <ResetHealthData
+            onBusy={setClearing}
+            onDataCleared={onDataCleared}
+            onEverythingDeleted={() => setUnitsState("metric")}
+          />
         </div>
 
         <footer className="sheet-foot">
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={close}>
             Done
           </button>
         </footer>

@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { AiSendsList } from "./AiSendsList";
 import { HealthDataPolicy } from "./HealthDataPolicy";
-import { ResetHealthData, reachedAccount } from "./ResetHealthData";
+import { ResetHealthData } from "./ResetHealthData";
 import {
   CONSENT_AGAIN,
   CONSENT_APP_NAME,
@@ -22,7 +22,7 @@ import {
   WITHDRAW_NOT_SAVED,
 } from "../features/healthConsentCopy";
 import type { AgreementBefore, WithdrawalSaved } from "../features/healthConsent";
-import { hasHistory } from "../features/resetData";
+import { anythingStored } from "../features/resetData";
 
 export function HealthConsentGate({
   onAgree,
@@ -44,14 +44,15 @@ export function HealthConsentGate({
   onDataCleared?: () => void;
 }) {
   const [checked, setChecked] = useState(false);
-  // Said no: whether anything they saved before is still here to delete.
-  const [declined, setDeclined] = useState<{ stored: boolean } | null>(null);
-  // Whether anything they saved is here now: Clear all history can empty it.
-  const [stored, setStored] = useState(true);
-  // Deleted here, and not in the account yet: the row that did it says so.
-  const [leaving, setLeaving] = useState(false);
+  // Said no.
+  const [declined, setDeclined] = useState(false);
+  // What they saved before, once looked for. "leaving" is deleted here, and not
+  // in the account yet.
+  const [kept, setKept] = useState<"nothing" | "stored" | "deleted" | "leaving">();
+  const look = () =>
+    anythingStored().then((any) => setKept((was) => (!any ? "nothing" : was === "leaving" ? was : "stored")));
   useEffect(() => {
-    if (before !== "none") void hasHistory().then(setStored);
+    if (before !== "none") void look();
   }, [before]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -88,7 +89,7 @@ export function HealthConsentGate({
             </>
           )}
 
-          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}{stored && ` ${STILL_HERE}`}</p>}
+          {withdrawal === "saved" && before !== "none" && <p className="notice">{CONSENT_AGAIN[before]}{kept === "stored" && ` ${STILL_HERE}`}</p>}
 
           <div className="notice disclaimer-lead">
             <strong>Your health data in {CONSENT_APP_NAME}</strong>
@@ -112,53 +113,39 @@ export function HealthConsentGate({
               checked={checked}
               onChange={(e) => {
                 setChecked(e.target.checked);
-                setDeclined(null);
+                setDeclined(false);
               }}
             />
             <span>{CONSENT_CHECKBOX}</span>
           </label>
 
-          {declined && !declined.stored && (
+          {declined && kept === "nothing" && (
             <p className="muted small" role="status">
               Nothing you do here is saved. {CONSENT_APP_NAME} cannot keep a record for you without your
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}
-          {declined?.stored && (
+          {declined && kept !== "nothing" && (
             <>
               <p className="muted small" role="status">
                 {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
                 screen until you agree.{" "}
-                {stored
-                  ? "What you saved before is still here. You can delete it below, or close the app and leave it."
-                  : leaving
+                {kept === "stored"
+                  ? `${STILL_HERE} You can delete it below, or close the app and leave it.`
+                  : kept === "leaving"
                     ? "What you saved before is deleted on this device."
                     : "What you saved before is deleted. You can close the app."}
               </p>
-              <div className="section-label">Reset health data</div>
               <ResetHealthData
-                onDataCleared={() => {
-                  onDataCleared?.();
-                  void (async () => {
-                    const reached = await reachedAccount();
-                    const left = await hasHistory({ onlyHere: !reached });
-                    setLeaving(!reached);
-                    setStored(left);
-                  })();
-                }}
+                everythingOnly
+                onDataCleared={onDataCleared}
+                onEverythingDeleted={(reached) => setKept(reached ? "deleted" : "leaving")}
               />
             </>
           )}
 
           <div className="disclaimer-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void hasHistory().then((left) => {
-                  setStored(left);
-                  setDeclined({ stored: left });
-                })}
-            >
+            <button type="button" className="btn" onClick={() => void look().then(() => setDeclined(true))}>
               Not now
             </button>
             {/* Not while a retry is clearing the file: agreeing then could

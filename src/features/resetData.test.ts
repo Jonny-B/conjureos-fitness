@@ -16,6 +16,7 @@ const repo = {
   clearWater: async () => void calls.push("water"),
   clearSymptoms: async () => void calls.push("symptoms"),
   clearPlan: async () => void calls.push("plan"),
+  clearGoals: async () => void calls.push("goals"),
 };
 vi.mock("../data/repository", () => ({ getRepository: async () => repo }));
 vi.mock("../bridge/vfs", () => ({
@@ -92,9 +93,10 @@ describe("a clear that did not happen", () => {
     await expect(clearHistory("coach")).resolves.toBeUndefined();
   });
 
-  it("still clears the rest of a clear-all, then says so", async () => {
+  it("still clears the rest of a clear-all, then names what is left", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     broken.add("diary").add("coach.json");
-    await expect(clearAllHistories()).rejects.toThrow();
+    expect(await clearAllHistories()).toEqual(["Food diary", "Coach memory"]);
     for (const c of ["weights", "plan", "rm:coach-chat.json", "rm:plan-archive.json", "rm:food-cache.json"]) expect(calls).toContain(c);
   });
 });

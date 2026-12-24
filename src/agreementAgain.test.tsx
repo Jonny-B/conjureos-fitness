@@ -2,7 +2,8 @@
 /** Someone who used the app before is not met as a stranger by the agreement
  *  screen, and can delete what is stored when they say no (bug hunt D8 S1). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Plan } from "./types";
+import type { Plan, Profile } from "./types";
+import type { Unfinished } from "./features/unfinished";
 
 type Screen = typeof import("./testing/screen");
 let s: Screen;
@@ -14,6 +15,13 @@ const PLAN = {
   safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [], activityLevel: "moderate" },
   liability: { acknowledged: true, acceptedAt: "2026-12-01T00:00:00Z" }, createdAt: "2026-12-01T00:00:00Z",
 } as unknown as Plan;
+
+const HALF_DONE = {
+  v: 1, run: { workout: { id: "w", name: "Lift", exercises: [] } }, timed: [], startedAt: 1766000000000,
+  stage: { screen: "summary", byExercise: [], elapsedSec: 60, endedAt: 1766000060000 },
+} as unknown as Unfinished;
+
+const NOTHING = JSON.stringify({ v: 3, profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [] });
 
 beforeEach(async () => {
   vi.resetModules();
@@ -37,22 +45,17 @@ describe("the agreement screen", () => {
     files.set("store.json", localStorage.getItem("conjure-fitness:store:v2")!); // the account has it too
     await open();
     expect(s.text()).toContain("You agreed to this before. We now list everything the app sends to the AI");
-    expect(s.text()).toContain("Your plan and workouts are still here.");
-    expect(s.text()).not.toContain("Reset health data");
+    expect(s.text()).toContain("so please read it again. What you saved before is still here.");
+    expect(s.text()).not.toContain("Delete everything");
 
     await s.tap("Not now");
     expect(s.text()).not.toContain("Nothing you do here is saved");
     expect(s.text()).toContain("What you saved before is still here");
-    const clearAll = () => {
-      const row = [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Clear all history"))!;
-      return row.querySelector("button")!;
-    };
-    const { act } = await import("react");
-    await act(async () => clearAll().click());
-    await act(async () => clearAll().click());
-    await s.until(() => expect(clearAll().textContent).toBe("Cleared ✓"));
+    await s.tap("Delete");
+    expect(s.text()).toContain("This can't be undone.");
+    await s.tap("Delete it all");
     // …and nothing is said to be here any more (review 2 nit 2).
-    await s.until(() => expect(s.text()).toContain("What you saved before is deleted."));
+    await s.until(() => expect(s.text()).toContain("What you saved before is deleted. You can close the app."));
     expect(s.text()).toContain("You agreed to this before.");
     expect(s.text()).not.toMatch(/still here/);
     expect(await (await repo()).getPlan()).toBeNull();
@@ -60,6 +63,30 @@ describe("the agreement screen", () => {
     expect(files.get("store.json")).not.toContain('"get_fit"');
     // Saying no agreed to nothing.
     expect(files.get("health-consent.json")).toBe(OLD);
+    await s.tap("Not now");
+    expect(s.text()).toContain("Nothing you do here is saved.");
+  });
+
+  // Merge review 2 S3, nit 2.
+  it.each<[string, () => Promise<unknown>]>([
+    ["a profile", async () => (await repo()).saveProfile({ units: "metric", heightCm: 171, weightKg: 88, sex: "female", age: 41 } as Profile)],
+    ["what was ticked on a day", async () => (await repo()).saveDayLog("2026-12-20", { goalsCompleted: ["g"] })],
+    ["a workout that was not finished", async () => (await import("./features/unfinished")).saveUnfinished(HALF_DONE)],
+    ["a file two devices changed", async () => files.set("coach.json.conflict.1766000000000", "{}")],
+  ])("offers to delete %s when that is all there is, and does", async (_name, save) => {
+    await save();
+    files.set("store.json", localStorage.getItem("conjure-fitness:store:v2") ?? NOTHING); // the account has it too
+    await open();
+    await s.tap("Not now");
+    expect(s.text()).toContain("What you saved before is still here.");
+    await s.tap("Delete");
+    await s.tap("Delete it all");
+    expect(s.text()).toContain("What you saved before is deleted. You can close the app.");
+    expect([...files.keys()]).toEqual(["store.json"]);
+    expect(JSON.parse(files.get("store.json")!)).toMatchObject({ profile: null, dayLogs: {} });
+    expect(localStorage.getItem("conjure-fitness:unfinished:v1")).toBeNull();
+    await s.tap("Not now");
+    expect(s.text()).toContain("Nothing you do here is saved.");
   });
 
   it("finds what only the account has, on a new device, and deletes it there", async () => {
@@ -70,13 +97,10 @@ describe("the agreement screen", () => {
     files.set("health-consent.json", OLD);
     files.set("store.json", stored);
     await open();
-    expect(s.text()).toContain("Your plan and workouts are still here.");
     await s.tap("Not now");
     expect(s.text()).toContain("What you saved before is still here.");
-    const { act } = await import("react");
-    const clearAll = () => [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Clear all history"))!.querySelector("button")!;
-    await act(async () => clearAll().click());
-    await act(async () => clearAll().click());
+    await s.tap("Delete");
+    await s.tap("Delete it all");
     await s.until(() => expect(s.text()).toContain("What you saved before is deleted. You can close the app."));
     expect(files.get("store.json")).not.toContain('"get_fit"');
   });
@@ -86,10 +110,8 @@ describe("the agreement screen", () => {
     await (await repo()).savePlan(PLAN); // and the account's file has not come
     await open();
     await s.tap("Not now");
-    const { act } = await import("react");
-    const clearAll = () => [...document.querySelectorAll(".reset-row")].find((r) => r.textContent!.includes("Clear all history"))!.querySelector("button")!;
-    await act(async () => clearAll().click());
-    await act(async () => clearAll().click());
+    await s.tap("Delete");
+    await s.tap("Delete it all");
     await s.until(() => expect(s.text()).toContain("What you saved before is deleted on this device."));
     expect(s.text()).toContain("It leaves your account the next time Conjure Fitness is open and online.");
     expect(s.text()).not.toContain("You can close the app.");
@@ -113,7 +135,7 @@ describe("the agreement screen", () => {
     expect(s.text()).not.toContain("before. We now");
     await s.tap("Not now");
     expect(s.text()).toContain("Nothing you do here is saved");
-    expect(s.text()).not.toContain("Reset health data");
+    expect(s.text()).not.toContain("Delete everything");
   });
 
   it("offers it after a withdrawal in an earlier session too", async () => {
@@ -122,7 +144,7 @@ describe("the agreement screen", () => {
     await open();
     expect(s.text()).not.toContain("You agreed to this before");
     await s.tap("Not now");
-    expect(s.text()).toContain("Reset health data");
+    expect(s.text()).toContain("Delete everything");
   });
 });
 
