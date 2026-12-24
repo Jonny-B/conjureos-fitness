@@ -49,7 +49,7 @@ beforeEach(async () => {
   const repo = await getRepository();
   await repo.saveProfile({ ...DEFAULT_PROFILE, units: "imperial", weightKg: 81 });
   await repo.saveGoals({ calories: 1500, protein: 120, carbs: 130, fat: 50 });
-  await repo.savePlan({ id: "p", mode: "get_fit", goals: [], safety: { pregnant: false } } as unknown as Plan);
+  await repo.savePlan({ id: "p", mode: "get_fit", goals: [], safety: { pregnant: false, injuries: ["knee"] }, createdAt: "2026-12-01T00:00:00.000Z" } as unknown as Plan);
   await repo.upsertWeight({ date: "2026-12-20", weightKg: 81 });
   await repo.saveDayLog("2026-12-20", { goalsCompleted: ["g"] });
   host = await mount(
@@ -86,6 +86,8 @@ it("asks, then deletes the whole store and every file but the agreements", async
   expect(stored()).toEqual({
     profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [],
   });
+  // Nor in its notes of what was deleted when.
+  expect(files.get("store.json")).not.toMatch(/knee|pregnant/);
   expect([...files.keys()].sort()).toEqual([...KEPT, "store.json"].sort());
   for (const f of KEPT) expect(files.get(f)).toBe(AGREED);
   expect(host.querySelector(".chip.active")?.textContent).toMatch(/^Metric/);

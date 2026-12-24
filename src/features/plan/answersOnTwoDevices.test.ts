@@ -209,6 +209,61 @@ describe("an answer given on the phone", () => {
   });
 });
 
+describe.each([0, 1, 24])("a plan ended on a laptop whose clock is %i h ahead (merge review 3, M1)", (hours) => {
+  const endPlan = () => as(desk, (r) => r.clearPlan());
+  beforeEach(async () => {
+    await both(planOf());
+    desk.clock = hours * HOUR;
+    later(DAY);
+    await desk.open();
+  });
+
+  it("leaves the yes of the plan built after it on the phone (A)", async () => {
+    await endPlan();
+    await settle();
+    expect(await planOn(phone)).toBeNull();
+    later(10 * MIN);
+    await build(phone, null, "p2", { pregnant: true });
+    phone.sync();
+    // The laptop is offline.
+    later(10 * MIN);
+    await build(desk, null, "p3");
+    const plan = await end();
+    expect(plan.safety.pregnant).toBe(true);
+    expect(workoutSurfaceHidden(plan)).toBe(true);
+  });
+
+  it.each([["after", 10], ["before", -10]])("leaves a yes it had not heard, given on the phone just %s it, for the next plan (B)", async (_when, minutes) => {
+    // It knew of a later answer to another question.
+    await edit(phone, { injuries: ["knee"] });
+    await settle();
+    if (minutes > 0) await endPlan();
+    later(10 * MIN);
+    await edit(phone, { pregnant: true });
+    if (minutes < 0) {
+      later(10 * MIN);
+      await endPlan();
+    }
+    await settle();
+    expect(await planOn(phone)).toBeNull();
+    later(DAY);
+    await build(phone, null, "p2");
+    // The knee was deleted with the plan.
+    expect((await end()).safety).toMatchObject({ pregnant: true, injuries: [] });
+  });
+
+  it("is gone with every answer, heard or not, when everything is deleted", async () => {
+    await edit(phone, { injuries: ["knee"] });
+    await settle();
+    await edit(phone, { pregnant: true });
+    later(10 * MIN);
+    await endPlan();
+    await as(desk, (r) => r.clearProfile());
+    await settle();
+    for (const d of [phone, desk]) expect(d.files.get("store.json")).not.toMatch(/knee|pregnant/);
+  });
+});
+
 describe("version 0.7.1 on the other device", () => {
   /** What it does with a save: no notes, and no word of when each was answered. */
   const oldApp = (d: Device, change: (doc: { plan: Plan; profile: Profile }) => void) => {
