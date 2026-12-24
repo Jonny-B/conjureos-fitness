@@ -19,6 +19,10 @@ import { PLAN_ARCHIVE_PATH, targetsToGoals } from "../plan/planService";
 import { droppedAnswers, type DroppedAnswers } from "../plan/droppedAnswers";
 import { ruledOutIn } from "../plan/refit";
 import { NUTRITION_ENABLED } from "../flags";
+import { deriveDirection } from "../goals";
+import { isAssumedWeight, latestWeightKg } from "../calories";
+import { isGiven } from "../profile";
+import { belowHealthyWeight, rulesOutWeightLoss } from "../safety/intakeGate";
 import { INJURY_REGIONS, injuryName, movementsExcludedFor } from "../safety/injuryExclusions";
 import { loadMemory } from "./memory";
 import type { CoachContext } from "./model";
@@ -88,6 +92,28 @@ function renderSafety(plan: Plan | null, profile: Profile | null): string[] {
   return lines.length ? ["SAFETY, as they told the app:", ...lines] : [];
 }
 
+/**
+ * What the coach must leave alone about their weight (ConjureOS bug hunt D11,
+ * SW1), and whether the app knows how tall they are: only a profile from an older
+ * version has it. The coach is told what not to do, never why: the agreement
+ * does not name their height.
+ */
+function renderWeightRule(profile: Profile | null, weights: WeightEntry[]): string[] {
+  if (!isGiven(profile, "heightCm")) return ["The app does not know how tall they are."];
+  if (isAssumedWeight(weights, profile)) return [];
+  const { heightCm, goalWeightKg } = profile!;
+  const weightKg = latestWeightKg(weights, profile) ?? undefined;
+  if (belowHealthyWeight(weightKg, heightCm))
+    return [
+      "SAFETY: do not help them lose weight or eat less, and set no goal weight below their weight, whatever they ask. Say kindly that they should talk to a doctor or dietitian first.",
+    ];
+  if (rulesOutWeightLoss({ direction: deriveDirection(weightKg, goalWeightKg), heightCm, weightKg, goalWeightKg }))
+    return [
+      "SAFETY: do not work towards the goal weight they have now, whatever they ask. Say kindly that they should talk to a doctor or dietitian first. A higher goal weight can be set.",
+    ];
+  return [];
+}
+
 function render(x: {
   plan: Plan | null;
   /** Safety answers a past plan had that the Plan tab still asks about. */
@@ -105,6 +131,7 @@ function render(x: {
   const lines: string[] = [];
   lines.push(`Today: ${x.today}.`);
   lines.push(...renderSafety(x.plan, x.profile));
+  lines.push(...renderWeightRule(x.profile, x.weights));
   if (x.open) {
     const had = [
       ...x.open.injuries.map((id) => `an injury (${injuryName(id)})`),

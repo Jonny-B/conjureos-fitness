@@ -66,6 +66,28 @@ describe("safety", () => {
   });
 });
 
+describe("a weight below the healthy range (ConjureOS bug hunt D11, SW1)", () => {
+  const at = (p: Partial<Profile>) => told(base, { heightCm: 172, ...p });
+
+  it("is told not to help with losing weight from there, and not why", async () => {
+    const text = await at({ weightKg: 50, goalWeightKg: 45 });
+    expect(text).toMatch(/SAFETY: do not help them lose weight or eat less, and set no goal weight below their weight/);
+    expect(text).not.toMatch(/172|BMI|healthy|underweight/i);
+    // Without a goal too, and by the newest weigh-in.
+    await (await getRepository()).upsertWeight({ date: "2026-07-20", weightKg: 53 });
+    expect(await at({ weightKg: 60 })).toMatch(/do not help them lose weight/);
+  });
+
+  it("is told to leave a goal below it alone", async () => {
+    expect(await at({ weightKg: 62, goalWeightKg: 50 })).toMatch(/SAFETY: do not work towards the goal weight they have now/);
+  });
+
+  it("hears nothing about a healthy weight, and that a height is missing when it is", async () => {
+    expect(await at({ weightKg: 62, goalWeightKg: 55 })).not.toMatch(/SAFETY|weight loss|how tall/);
+    expect(await told(base, { weightKg: 45, goalWeightKg: 38 })).toMatch(/does not know how tall they are/);
+  });
+});
+
 describe("with no food log", () => {
   it("leaves food and calories out", async () => {
     expect(await told(base)).not.toMatch(/food|calorie|kcal/i);

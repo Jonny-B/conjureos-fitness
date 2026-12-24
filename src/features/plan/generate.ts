@@ -15,9 +15,10 @@ import { extractJson, isAiAvailable, isRanOutOfRoom, isRefusal } from "../../bri
 import { completeUnderAgreement } from "../aiGate";
 import { newId } from "../../data/id";
 import { shiftDate, todayISO } from "../diary";
-import { macrosForCalories } from "../goals";
+import { deriveDirection, macrosForCalories } from "../goals";
 import { fmtHeight, kgToLb } from "../units";
 import { movementsExcludedFor } from "../safety/injuryExclusions";
+import { rulesOutWeightLoss } from "../safety/intakeGate";
 import type { GeneratedGoal, GeneratedPlan, PlanInput } from "./model";
 import { modeHasWorkouts, modeTracksFood } from "./model";
 import { NUTRITION_ENABLED } from "../flags";
@@ -50,6 +51,7 @@ Rules:
 - "dailyCalorieTarget" is optional — if unsure, use null; the app supplies its own number.
 - 3 to 6 goals, each a short daily/weekly action tied to their goal. Use "nutrition" for food, "workout" for exercise, "habit" for everything else. For a "workout" goal, put the specific movements in "detail".
 - In "logging_only" mode the app gives this person no workouts, for their safety: no goal may be about exercise or training, whatever they asked for. Weighing in, checking in with how they feel, and small daily habits are fine.
+- Never plan weight loss, or eating less, for someone whose goal in their own words is a weight below a BMI of 18.5 for their height, or too low for any adult: plan for strength and feeling well instead, and do not repeat that weight.
 - Do NOT include a workout program here — only the fields above. Keep it short.${NO_FOOD}
 - Respect any HARD SAFETY avoid-list exactly.
 - Output ONLY the JSON. No prose, no markdown fences.`;
@@ -90,6 +92,8 @@ function buildUserPrompt(input: PlanInput, priorReasons?: string[]): string {
   }
   const imperial = input.units === "imperial";
   if (modeTracksFood(input.mode)) {
+    const { weightKg, goalWeightKg, heightCm } = input;
+    const tooLow = rulesOutWeightLoss({ direction: deriveDirection(weightKg, goalWeightKg), heightCm, weightKg, goalWeightKg });
     if (input.heightCm) {
       lines.push(
         `Height: ${imperial ? `${fmtHeight(input.heightCm, "imperial")} (${Math.round(input.heightCm)} cm)` : `${input.heightCm} cm`}.`,
@@ -100,7 +104,7 @@ function buildUserPrompt(input: PlanInput, priorReasons?: string[]): string {
         `Weight: ${imperial ? `${Math.round(kgToLb(input.weightKg))} lb (${input.weightKg} kg)` : `${input.weightKg} kg`}.`,
       );
     }
-    if (input.goalWeightKg) {
+    if (input.goalWeightKg && !tooLow) {
       const dir = input.weightKg && input.goalWeightKg < input.weightKg ? "lose" : input.weightKg && input.goalWeightKg > input.weightKg ? "gain" : "reach";
       const shown = imperial ? `${Math.round(kgToLb(input.goalWeightKg))} lb` : `${input.goalWeightKg} kg`;
       lines.push(`Goal weight: ${shown} (they want to ${dir} weight to reach it) — reference it in the plan.`);

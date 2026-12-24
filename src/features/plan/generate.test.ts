@@ -169,6 +169,14 @@ describe("createPlan (two-phase generation)", () => {
     expect(msg).toContain("UNITS: the user reads IMPERIAL");
   });
 
+  it("is told to plan no weight loss below the healthy range, and no such goal weight (ConjureOS bug hunt D11, SW1)", async () => {
+    complete.mockResolvedValueOnce(GOOD_CORE).mockResolvedValueOnce(GOOD_PROGRAM);
+    await createPlan({ ...input, goalWeightKg: 55 }, liability);
+    const { system, messages } = complete.mock.calls[0]![0] as unknown as { system: string; messages: { content: string }[] };
+    expect(system).toMatch(/Never plan weight loss, or eating less, for someone whose goal in their own words is a weight below a BMI of 18\.5/);
+    expect(messages[0]!.content).not.toContain("55 kg");
+  });
+
   it("keeps metric prompts unchanged when the user reads metric", async () => {
     complete.mockResolvedValueOnce(GOOD_CORE).mockResolvedValueOnce(GOOD_PROGRAM);
     await createPlan({ ...input, units: "metric" }, liability);
