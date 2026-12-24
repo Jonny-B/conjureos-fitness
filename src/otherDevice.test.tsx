@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { dismissFailure } from "./data/saveFailure";
 import { __resetRepository } from "./data/repository";
-import { changeTime, draftOf, mergeStores, noteChanges } from "./data/mergeStores";
+import { changeTime, clearOne, draftOf, mergeStores, noteChanges } from "./data/mergeStores";
 import type { StoreShape } from "./data/mockRepository";
 import { todayISO } from "./features/diary";
 import type { Plan } from "./types";
@@ -82,6 +82,12 @@ const tap = async (words: string) => {
   await act(async () => b.click());
   await settle();
 };
+const fill = (box: string, value: string) =>
+  act(async () => {
+    const el = document.querySelector(box)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 const comeBack = async () => {
   await act(async () => void window.dispatchEvent(new Event("focus")));
   await settle();
@@ -218,17 +224,34 @@ describe("a new plan, with the answers given on another device (merge review 2, 
     expect(box("A heart condition").checked).toBe(false);
   });
 
+  it("keeps what its boxes read when everything was deleted there while it was open (merge review 3, nit 1)", async () => {
+    changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
+    await comeBack();
+    await tap("Plan");
+    await tap("Edit plan");
+    await fill("textarea", "run a marathon");
+    await tap("Continue");
+    changedThere((s) => {
+      clearOne(s, Date.now(), "plan");
+      clearOne(s, Date.now(), "profile");
+    });
+    await comeBack();
+    expect(stored()).toMatchObject({ plan: null, profile: null });
+    await tap("Continue");
+    await tap("Rebuild my plan");
+    for (let i = 0; i < 40 && !document.body.textContent!.includes("Start plan"); i++) await settle();
+    await tap("Start plan");
+    expect(stored().profile).toMatchObject({ age: 44, sex: "male", weightKg: 80, given: ["age", "sex", "weightKg"] });
+    expect(stored().plan!.safety).toMatchObject({ pregnant: true, injuries: ["knee"], ageBand: "40_59" });
+  });
+
   it("keeps them when they come while it is open", async () => {
     await tap("Plan");
     await tap("Build your plan");
     await tap("I understand");
     await tap("Continue");
     expect(box("Pregnant").checked).toBe(false);
-    const age = document.querySelector<HTMLInputElement>('input[aria-label="Age"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(age, "44");
-      age.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await fill('input[aria-label="Age"]', "44");
     changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), safety: YES }, profile }));
     await build();
     expect(stored().plan!.id).not.toBe("p");

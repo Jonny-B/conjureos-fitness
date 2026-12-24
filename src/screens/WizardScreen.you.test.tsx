@@ -143,7 +143,7 @@ describe("what was answered before", () => {
     await tap("Start plan");
     const [plan, body, seen] = onComplete.mock.calls[0]!;
     expect(plan.safety).toMatchObject({ pregnant: true, injuries: ["knee"] });
-    expect(plain(body)).toEqual({});
+    expect(plain(body)).toEqual({ shown: { age: 71, weightKg: 82, activityLevel: "moderate", units: "metric" } });
     expect(seen).toMatchObject({ safety: { pregnant: true, cardiacFlag: false, injuries: ["knee"], ageBand: "60_plus" } });
   });
 

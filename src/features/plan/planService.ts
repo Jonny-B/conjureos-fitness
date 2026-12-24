@@ -66,6 +66,8 @@ export interface WizardBody {
   experienceLevel?: Profile["experienceLevel"];
   direction?: Profile["direction"];
   units?: Profile["units"];
+  /** For a new plan: the same with every box as it read, changed here or not. */
+  shown?: WizardBody;
 }
 
 /** Load the active plan, or null (Supabase throws → treated as no plan). */
@@ -165,10 +167,19 @@ export interface CommitContext {
   seen?: { safety?: Partial<SafetyIntake>; safetyOpen?: Plan["safetyOpen"] } | null;
 }
 
+const blankProfile = (): Profile => ({ ...DEFAULT_PROFILE, placeholderStats: true });
+
 /** The profile as stored by now: another device may have changed it since the
  *  screen that saves was opened, or since the last save here. */
 const storedProfile = async (otherwise: Profile | null): Promise<Profile> =>
-  (await (await getRepository()).getProfile().catch(() => null)) ?? otherwise ?? { ...DEFAULT_PROFILE, placeholderStats: true };
+  (await (await getRepository()).getProfile().catch(() => null)) ?? otherwise ?? blankProfile();
+
+/** The profile to save with a new plan. None stored by now means everything was
+ *  deleted on another device since the wizard opened: its boxes are all there is. */
+async function profileWith(body: WizardBody, currentProfile: Profile | null): Promise<Profile> {
+  const stored = await (await getRepository()).getProfile().catch(() => currentProfile);
+  return stored || !body.shown ? mergeBodyIntoProfile(stored ?? currentProfile ?? blankProfile(), body) : mergeBodyIntoProfile(blankProfile(), body.shown);
+}
 
 /** The stored answers with those the person gave in the wizard. An age that was
  *  typed is an answer, also when it is in the same band. */
@@ -205,8 +216,7 @@ export async function commitNewPlan(
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const stored = await storedProfile(ctx.currentProfile);
-  const profile: Profile = ctx.body ? mergeBodyIntoProfile(stored, ctx.body) : stored;
+  const profile: Profile = ctx.body ? await profileWith(ctx.body, ctx.currentProfile) : await storedProfile(ctx.currentProfile);
   await persist("your profile", repo.saveProfile(profile));
 
   const goals = targetsToGoals(plan, ctx.currentGoals);

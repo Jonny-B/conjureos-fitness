@@ -346,18 +346,22 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
+  const bodyOf = (pick: typeof changed): WizardBody => ({
+    sex: pick(sex, opened.sex),
+    heightCm: tracksFood ? pick(heightCm, opened.heightCm) : undefined,
+    weightKg: pick(weightKg, opened.weightKg),
+    goalWeightKg: tracksFood && direction !== "maintain" ? pick(goalWeightKg, opened.profile?.goalWeightKg) : undefined,
+    age: pick(age, opened.age),
+    activityLevel: pick(effectiveActivity, opened.profile?.activityLevel),
+    experienceLevel: hasWorkouts ? pick(experienceLevel, opened.profile?.experienceLevel) : undefined,
+    direction: tracksFood ? pick(direction, opened.profile?.direction) : undefined,
+    units: pick(unitPref, opened.units),
+  });
   /** The body stats changed here, to reconcile into the profile on commit (shared
    *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    sex: changed(sex, opened.sex),
-    heightCm: tracksFood ? changed(heightCm, opened.heightCm) : undefined,
-    ...(weightTouched.current ? { weightKg: changed(weightKg, opened.weightKg) } : { weighedKg }),
-    goalWeightKg: tracksFood && direction !== "maintain" ? changed(goalWeightKg, opened.profile?.goalWeightKg) : undefined,
-    age: changed(age, opened.age),
-    activityLevel: changed(effectiveActivity, opened.profile?.activityLevel),
-    experienceLevel: hasWorkouts ? changed(experienceLevel, opened.profile?.experienceLevel) : undefined,
-    direction: tracksFood ? changed(direction, opened.profile?.direction) : undefined,
-    units: changed(unitPref, opened.units),
+    ...bodyOf(changed),
+    ...(weightTouched.current ? {} : { weightKg: undefined, weighedKg }),
   });
 
   /** Save once, however often the button is pressed: a second Start plan
@@ -385,7 +389,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       // store it as absent rather than a zero target.
       ...(!hasWorkouts && weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    void saveOnce(() => onComplete(plan, buildBody(), opened.seen));
+    void saveOnce(() => onComplete(plan, { ...buildBody(), shown: bodyOf((is) => is) }, opened.seen));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */
