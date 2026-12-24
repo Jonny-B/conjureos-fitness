@@ -469,9 +469,13 @@ export interface SafetyIntake {
   injuries: string[];
   /** Self-reported baseline, reuses the profile scale. */
   activityLevel: ActivityLevel;
-  /** When these answers were last given on a plan that was there already. Absent
-   *  while they are as the plan was made, and on what older versions wrote. */
+  /** When the last of these answers was given. Absent on what older versions
+   *  wrote: the plan's `createdAt` says it. */
   answeredAt?: string;
+  /** When each of them was given, by question (data/mergeStores.ts, `repliesTo`),
+   *  so that an answer is changed only by a later one to the same question.
+   *  A question that is not here was never answered: its box was left alone. */
+  times?: Record<string, string>;
 }
 
 /**

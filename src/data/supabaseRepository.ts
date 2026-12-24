@@ -141,6 +141,11 @@ export class SupabaseRepository implements Repository {
     );
   }
 
+  async clearProfile(): Promise<void> {
+    await this.client.remove("profiles", "user_id=not.is.null");
+    await (await this.localStore()).clearProfile();
+  }
+
   async getGoals(): Promise<Goals> {
     const rows = await this.client.select<GoalsRow>("goals", "select=*&limit=1");
     const r = rows[0];
@@ -149,6 +154,10 @@ export class SupabaseRepository implements Repository {
 
   async saveGoals(g: Goals): Promise<void> {
     await this.client.upsert("goals", { ...g }, "user_id");
+  }
+
+  async clearGoals(): Promise<void> {
+    await this.client.remove("goals", "user_id=not.is.null");
   }
 
   async listDiary(date: string): Promise<DiaryEntry[]> {
@@ -221,6 +230,9 @@ export class SupabaseRepository implements Repository {
 
   async refresh(): Promise<void> {
     await (await this.localStore()).refresh();
+  }
+  async holdsAnything(): Promise<boolean> {
+    return (await this.localStore()).holdsAnything();
   }
   async deletionsReachedAccount(): Promise<boolean> {
     return (await this.localStore()).deletionsReachedAccount();

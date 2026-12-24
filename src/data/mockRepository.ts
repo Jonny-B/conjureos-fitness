@@ -355,12 +355,15 @@ export class MockRepository implements Repository {
   private text = "";
   /** Whether localStorage has it. */
   private savedHere = false;
+  /** What localStorage held when it was last taken in. A full one goes on
+   *  holding that, and reading it again at every save took most of the save. */
+  private heard = "";
   /** localStorage holds what this version cannot read, so nothing is put there. */
   private localTaken = false;
   /** The account's file as last read or written: all of it is in `store`. */
   private seen: string | null = null;
   /** What was beside the file at the last look, and the state of the file. */
-  private mark = "";
+  private mark: string | null = null;
   /** Whether `store` holds something the file may not. */
   private unsent = true;
   /** Whether something was deleted that may still be in the file. */
@@ -409,9 +412,12 @@ export class MockRepository implements Repository {
    *  own first, and a later version's stays where it is. */
   private readHere(): { text: string; store: StoreShape } | null {
     const text = readLocal();
-    if (!text || text === this.text) return null;
+    if (!text || text === this.text || text === this.heard) return null;
     const store = parseStore(text);
-    if (store) return { text, store };
+    if (store) {
+      this.heard = text;
+      return { text, store };
+    }
     this.localTaken = isFromLater(text) || !writeLocal(text, LOCAL_DAMAGED_KEY);
     return null;
   }
@@ -482,6 +488,26 @@ export class MockRepository implements Repository {
     await this.syncFile();
   }
 
+  async holdsAnything(): Promise<boolean> {
+    // What was deleted on another device goes first.
+    await this.syncFile();
+    const holds = (s: StoreShape | null) =>
+      !!s &&
+      Object.values({ ...s, v: 0, updatedAt: 0, sync: s.sync?.answers } as Record<string, unknown>).some((kept) =>
+        kept && typeof kept === "object" ? Object.keys(kept).length > 0 : !!kept,
+      );
+    // Unreadable now, or not one this version can read: it may hold something.
+    const mayHold = (text: string) => !!text && (!parseStore(text) || holds(parseStore(text)));
+    if (holds(this.store)) return true;
+    const file = await readFile();
+    if (file === "failed" || (file !== "missing" && mayHold(file.text))) return true;
+    for (const name of await listFiles()) {
+      if (DAMAGED_COPY.test(name)) return true;
+      if (CONFLICT_COPY.test(name) && mayHold(await vfs.read(name).catch(() => ""))) return true;
+    }
+    return false;
+  }
+
   async deletionsReachedAccount(): Promise<boolean> {
     if (this.removals) await this.syncFile();
     return !this.removals && isOnline();
@@ -527,6 +553,11 @@ export class MockRepository implements Repository {
     if (file !== "missing") this.missing = null;
     if (file === "failed") return false;
     if (this.held) {
+      // Nothing is taken in, but what was deleted elsewhere is deleted here.
+      if (theirs && this.takeIn(removalsOf(theirs))) {
+        this.keep();
+        tellArrived();
+      }
       if (this.removals && !damaged) await this.takeOut(file === "missing" ? null : file.text);
       return false;
     }
@@ -616,11 +647,12 @@ export class MockRepository implements Repository {
   /** Without the agreement: take what the person deleted out of the file, and out
    *  of what was put beside it. */
   private async takeOut(file: string | null): Promise<void> {
-    const gone = removalsOf(this.store);
     const from = async (path: string, text: string) => {
       const was = parseStore(text);
       // One from before the merge is left alone (see `lookNow`).
       if (!was || (path !== STORE_PATH && !was.sync)) return;
+      const gone = removalsOf(this.store, was);
+      if (this.takeIn(gone)) this.keep();
       const left = mergeStores(was, gone);
       if (!sameStore(left, was)) await vfs.write(path, JSON.stringify(left));
     };
@@ -646,8 +678,8 @@ export class MockRepository implements Repository {
 
   private async lookNow(): Promise<void> {
     this.held = !(await this.mayExchange());
-    if (this.held && !this.removals) return;
     const { mark, copies } = await this.sight();
+    if (this.held && !this.removals && mark === this.mark) return;
     this.mark = mark;
     const taken: string[] = [];
     for (const name of this.held ? [] : copies) {
@@ -731,6 +763,10 @@ export class MockRepository implements Repository {
     });
   }
 
+  async clearProfile(): Promise<void> {
+    await this.mutate((s, now) => clearOne(s, now, "profile"));
+  }
+
   async getGoals(): Promise<Goals> {
     return this.store.goals ?? { ...DEFAULT_GOALS };
   }
@@ -739,6 +775,10 @@ export class MockRepository implements Repository {
     await this.mutate((s) => {
       s.goals = goals;
     });
+  }
+
+  async clearGoals(): Promise<void> {
+    await this.mutate((s, now) => clearOne(s, now, "goals"));
   }
 
   async listDiary(date: string): Promise<DiaryEntry[]> {
