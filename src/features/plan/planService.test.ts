@@ -301,7 +301,7 @@ describe("applyCoachPlanChange", () => {
     const repo = await getRepository();
     const nobodys: Profile = { ...cogProfile, weightKg: 70, heightCm: 170, goalWeightKg: undefined, direction: "maintain", placeholderStats: true };
     await repo.saveProfile(nobodys);
-    const change = { summary: "", goalWeightKg: 74 };
+    const change = { summary: "", goalWeightKg: 74, heightCm: 180 };
     expect(await applyCoachPlanChange(plan, nobodys, goals, change)).toEqual({
       plan: null, done: [],
       notDone: ["There is no weight for you yet to set a goal against."],

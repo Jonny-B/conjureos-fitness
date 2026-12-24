@@ -5,7 +5,7 @@ const g = globalThis as unknown as { window?: unknown };
 if (!g.window) g.window = globalThis;
 
 import type { Plan } from "../../types";
-import { DEFAULT_GOALS } from "../../types";
+import { DEFAULT_GOALS, DEFAULT_PROFILE } from "../../types";
 import { EMPTY_MEMORY, type CoachContext } from "./model";
 
 const { complete, host } = vi.hoisted(() => ({ complete: vi.fn<() => Promise<string>>(), host: { ai: true } }));
@@ -329,4 +329,36 @@ it("told something the plan does not have, the coach is to say so and suggest no
   await evaluateCheckin("day", [], ctx);
   for (const [req] of complete.mock.calls as unknown as [{ system: string }][])
     expect(req.system).toMatch(/say that their plan does not know it yet and that they add it under Plan, Edit plan\. Suggest no exercise until then\./);
+});
+
+describe("a goal weight below the healthy range (ConjureOS bug hunt D11, SW1)", () => {
+  const profile = { ...DEFAULT_PROFILE, weightKg: 60 };
+  const ask = async (change: object) => {
+    await (await getRepository()).saveProfile(profile);
+    complete.mockResolvedValue(`Let's go for it!\n<planchange>${JSON.stringify({ summary: "New goal", ...change })}</planchange>`);
+    const out = await coachChat([{ role: "user", content: "Yes, apply it" }], { ...ctx, profile }, { answering: true });
+    return { reply: out.reply, goal: (await (await getRepository()).getProfile())?.goalWeightKg };
+  };
+
+  it("is not set, and the coach's cheer is not shown", async () => {
+    expect(await ask({ goalWeightKg: 45, heightCm: 170 })).toEqual({
+      reply: "Nothing in your plan changed. That weight is below the healthy range for your height. Talk to a doctor or dietitian first.",
+      goal: undefined,
+    });
+  });
+
+  it("a goal to lose weight asks for the height the app does not have", async () => {
+    expect((await ask({ goalWeightKg: 56 })).reply).toMatch(/needs your height first\. Tell the coach how tall you are/);
+    expect((await ask({ goalWeightKg: 56, heightCm: 170 })).goal).toBe(56);
+  });
+
+  it("the coach is told not to work towards one, in the chat and at a check-in", async () => {
+    complete.mockResolvedValue("ok");
+    await coachChat([{ role: "user", content: "I want to be 38 kg" }], ctx);
+    await evaluateCheckin("day", [], ctx);
+    const calls = complete.mock.calls as unknown as [{ system: string }][];
+    expect(calls).toHaveLength(2);
+    for (const [req] of calls) expect(req.system).toMatch(/Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18\.5/);
+    expect(calls[0]![0].system).toMatch(/ask them before you propose the goal, and send their answer as "heightCm"/);
+  });
 });

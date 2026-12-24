@@ -35,9 +35,9 @@ const ADJUSTMENT_SHAPE = `{ "summary": string, "deload"?: boolean, "benchmarkTar
 
 const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises listed in the CONTEXT. "benchmarkTargetDelta" moves ONE benchmark's target, in that benchmark's own unit, and needs its "benchmarkKey". A benchmark's exercise cannot be swapped out.`;
 
-const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
+const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS), "heightCm"?: number (CENTIMETRES),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
 
-const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. If they write about hurting themselves or not wanting to live, leave training aside: say you are glad they told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number if they are in danger, or someone they trust.`;
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18.5 for their height, whatever they ask and whatever your memory says: propose no such goal, suggest no training or eating towards it, and say kindly that they should talk to a doctor or dietitian first. If they write about hurting themselves or not wanting to live, leave training aside: say you are glad they told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number if they are in danger, or someone they trust.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -72,7 +72,7 @@ CHANGING THEIR PROGRAM — always ASK first, never apply silently. When you want
 - "type": "single" when the options are mutually exclusive, "multi" when they could stack.
 ONLY AFTER the user answers a proposal, apply the change with ONE block:
 - Workout program (reps/weights/rest/swaps/benchmark targets): <adjust>${ADJUSTMENT_SHAPE}</adjust>. ${ADJUSTMENT_RULES}
-- Plan-level (their goal weight${NUTRITION_ENABLED ? ", daily calorie target," : ""} or plan end date): <planchange>${PLAN_CHANGE_SHAPE}</planchange>. You CAN change these now${NUTRITION_ENABLED ? " — changing goal weight also recomputes their calorie target" : ""}. goalWeightKg is in KILOGRAMS (convert if they speak in lb).
+- Plan-level (their goal weight${NUTRITION_ENABLED ? ", daily calorie target," : ""} or plan end date): <planchange>${PLAN_CHANGE_SHAPE}</planchange>. You CAN change these now${NUTRITION_ENABLED ? " — changing goal weight also recomputes their calorie target" : ""}. goalWeightKg is in KILOGRAMS (convert if they speak in lb). The app sets a goal weight below their weight only when it knows how tall they are: if the CONTEXT says it does not, ask them before you propose the goal, and send their answer as "heightCm" in the same block. Never guess it.
 The app validates + applies whichever block(s) you include, and tells them what was changed and what could not be. If they decline, leave things and say so warmly. Ask AT MOST ONE follow-up <propose> before you apply or drop it. Never mention these tags.
 
 MEMORY — when the user shares something durable worth remembering (a preference, dislike, constraint, injury, schedule, or goal — e.g. "I hate burpees", "I train early", "my knee is cranky"), silently record it by including ONE block: <remember>{ "notes": string[], "summary"?: string }</remember> — 0-3 short notes, optionally an updated one-paragraph running summary. This shapes their FUTURE workouts too, but it does not change what their plan rules out: for an injury, a pregnancy or a heart condition the SAFETY rule above still holds. Never mention this tag.
@@ -279,6 +279,8 @@ function parsePlanChange(raw: string): CoachPlanChange | null {
   };
   const gw = numOf(o.goalWeightKg);
   if (gw != null) change.goalWeightKg = gw;
+  const tall = numOf(o.heightCm);
+  if (tall != null) change.heightCm = tall;
   const cal = numOf(o.dailyCalories);
   if (cal != null) change.dailyCalories = cal;
   if (typeof o.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.endDate)) change.endDate = o.endDate;

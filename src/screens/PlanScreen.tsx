@@ -16,13 +16,14 @@ import {
   workoutsInGroup,
 } from "../features/plan/groups";
 import {
-  goalsToTargets,
+  floorFor,
   nextGroupUnderway,
   recordManualBenchmarkEntry,
+  saveTypedTargets,
   startNextGroup,
   targetsToGoals,
   toggleWorkoutDone,
-  updatePlan,
+  underFloorLine,
   type ManualBenchmarkEntry,
 } from "../features/plan/planService";
 import { formatBenchmarkValue } from "../features/plan/display";
@@ -128,7 +129,7 @@ export function PlanScreen({
         />
       )}
       {plan && planTracksFood(plan) && (
-        <PlanTargetsSection plan={plan} goals={goals} onPlanChange={onPlanChange} />
+        <PlanTargetsSection plan={plan} goals={goals} profile={profile} onPlanChange={onPlanChange} />
       )}
       {plan && (plan.weeklyExerciseDays ?? 0) > 0 && (
         <ExerciseGoalSection target={plan.weeklyExerciseDays!} nonce={nonce} />
@@ -207,22 +208,26 @@ function draftToGoals(d: GoalsDraft): Goals {
 function PlanTargetsSection({
   plan,
   goals,
+  profile,
   onPlanChange,
 }: {
   plan: Plan;
   goals: Goals;
+  profile: Profile | null;
   onPlanChange: (plan: Plan | null) => void;
 }) {
   const current = targetsToGoals(plan, goals);
   const [open, setOpen] = useState(false);
   const [g, setG] = useState<GoalsDraft>(current);
   const [busy, setBusy] = useState(false);
+  const [tooLow, setTooLow] = useState(false);
 
   const save = async () => {
     setBusy(true);
     try {
-      const fg = draftToGoals(g);
-      const { plan: next } = await updatePlan(plan, { targets: goalsToTargets(fg) }, { currentGoals: fg });
+      const next = await saveTypedTargets(plan, draftToGoals(g), profile);
+      setTooLow(!next);
+      if (!next) return;
       onPlanChange(next);
       setOpen(false);
     } finally {
@@ -238,6 +243,7 @@ function PlanTargetsSection({
           className="link-btn section-action"
           onClick={() => {
             setG(current);
+            setTooLow(false);
             setOpen((o) => !o);
           }}
         >
@@ -263,7 +269,16 @@ function PlanTargetsSection({
           <div className="form-grid">
             <label className="field">
               <span>Calories</span>
-              <NumberField value={g.calories} min={0} max={10000} onChange={(n) => setG({ ...g, calories: n })} aria-label="Calories" />
+              <NumberField
+                value={g.calories}
+                min={0}
+                max={10000}
+                onChange={(n) => {
+                  setG({ ...g, calories: n });
+                  setTooLow(false);
+                }}
+                aria-label="Calories"
+              />
             </label>
             <label className="field">
               <span>Protein (g)</span>
@@ -278,6 +293,11 @@ function PlanTargetsSection({
               <NumberField value={g.fat} min={0} max={400} onChange={(n) => setG({ ...g, fat: n })} aria-label="Fat grams" />
             </label>
           </div>
+          {tooLow && (
+            <p className="notice notice-error" role="alert">
+              {underFloorLine(floorFor(profile))}
+            </p>
+          )}
           <button className="btn primary block" disabled={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Save targets"}
           </button>

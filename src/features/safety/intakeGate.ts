@@ -8,7 +8,7 @@
  * for "may this user see workouts?".
  */
 
-import type { Plan, PlanMode, SafetyIntake } from "../../types";
+import type { GoalDirection, Plan, PlanMode, SafetyIntake } from "../../types";
 
 /**
  * True when the intake forces logging-only. Under-18, pregnancy, and cardiac
@@ -35,6 +35,38 @@ export function resolveSafeMode(requested: PlanMode, intake: SafetyIntake): Plan
  */
 export function workoutSurfaceHidden(plan: Plan): boolean {
   return plan.mode === "logging_only" || (plan.safety != null && requiresLoggingOnly(plan.safety));
+}
+
+/** Below this BMI an adult is underweight. This BMI itself is not. */
+const LOWEST_HEALTHY_BMI = 18.5;
+
+/** The one line said about it (ConjureOS bug hunt D11, SW1). */
+export const LOW_WEIGHT_LINE =
+  "That weight is below the healthy range for your height. Talk to a doctor or dietitian first.";
+
+/** Whether a weight is below the healthy range for a height. False while either
+ *  is unknown. Weights are kept to 0.01 kg, so one that rounds to the lowest
+ *  healthy weight is healthy. */
+export function belowHealthyWeight(weightKg: number | undefined, heightCm: number | undefined): boolean {
+  if (weightKg == null || heightCm == null || heightCm <= 0) return false;
+  return weightKg < LOWEST_HEALTHY_BMI * (heightCm / 100) ** 2 - 0.005;
+}
+
+/** What the weight gate looks at. */
+export interface WeightAim {
+  direction: GoalDirection;
+  heightCm?: number;
+  weightKg?: number;
+  goalWeightKg?: number;
+}
+
+/**
+ * True when the aim is to lose weight and the weight now, or the goal, is below
+ * the healthy range. Gaining from there, or staying, is not gated. The same rule
+ * as in Conjure Health.
+ */
+export function rulesOutWeightLoss({ direction, heightCm, weightKg, goalWeightKg }: WeightAim): boolean {
+  return direction === "lose" && (belowHealthyWeight(weightKg, heightCm) || belowHealthyWeight(goalWeightKg, heightCm));
 }
 
 /** Their plan says they are pregnant, or still asks whether they are. */

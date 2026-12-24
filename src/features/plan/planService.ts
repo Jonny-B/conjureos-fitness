@@ -39,13 +39,13 @@ import {
   type PlanAdjustment,
 } from "./analyze";
 import { advanceToNextGroup, setWorkoutDone } from "./groups";
-import { modeTracksFood, planTracksFood } from "./model";
+import { kcalFloor, modeTracksFood, planTracksFood } from "./model";
 import { refitPlan, ruledOutIn } from "./refit";
 import { planChanges, programChanges } from "./whatChanged";
 import { deriveDirection, macrosForCalories, recommendGoals } from "../goals";
 import { isAssumedWeight, latestWeightKg } from "../calories";
 import { isGiven } from "../profile";
-import { requiresLoggingOnly } from "../safety/intakeGate";
+import { LOW_WEIGHT_LINE, requiresLoggingOnly, rulesOutWeightLoss } from "../safety/intakeGate";
 import { loadMemory, summarizeMemoryForProgram } from "../coach/memory";
 import { clamp } from "../num";
 import { fmtWeight } from "../units";
@@ -379,6 +379,14 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
   return "modify";
 }
 
+/** Save the daily targets someone typed. Null, with nothing saved, when the
+ *  calories are under the floor: one saved before this was checked stays as it
+ *  is until it is edited. */
+export async function saveTypedTargets(plan: Plan, typed: Goals, profile: Profile | null): Promise<Plan | null> {
+  if (typed.calories < floorFor(profile)) return null;
+  return (await updatePlan(plan, { targets: goalsToTargets(typed) }, { currentGoals: typed })).plan;
+}
+
 /** What an in-place edit from the wizard may change. */
 export type PlanEdit = Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "daysPerWeek" | "safety">;
 
@@ -623,6 +631,10 @@ export interface CoachPlanChange {
   summary: string;
   /** New goal weight in KILOGRAMS. Updates profile + recomputes calorie target. */
   goalWeightKg?: number;
+  /** How tall they told the coach they are, in CENTIMETRES. The goal weight is
+   *  checked against it, and it is not kept: the agreement to keep health data
+   *  does not name it. */
+  heightCm?: number;
   /** New daily calorie target. */
   dailyCalories?: number;
   /** New plan end date, YYYY-MM-DD. */
@@ -645,6 +657,14 @@ export interface CoachChangeResult {
 
 const nothingDone = (...notDone: string[]): CoachChangeResult => ({ plan: null, done: [], notDone });
 
+/** Said when a daily calorie target is under the lowest one the app sets itself. */
+export const underFloorLine = (floor: number): string =>
+  `The lowest this app sets is ${floor.toLocaleString()} calories a day. For less, talk to a doctor or dietitian first.`;
+
+/** The floor for this person. A sex nobody gave counts as unknown. */
+export const floorFor = (profile: Profile | null): number =>
+  kcalFloor(profile?.placeholderStats ? undefined : profile?.sex);
+
 const PLAN_GONE = "That plan is no longer the one you are on.";
 
 /**
@@ -652,6 +672,10 @@ const PLAN_GONE = "That plan is no longer the one you are on.";
  * date) to the plan and profile as they are stored now — the confirmation-gated
  * counterpart to program tweaks. Persists the profile (for goal weight, which
  * also recomputes the calorie target) and the plan/goals.
+ *
+ * A goal to lose weight is only set where it can be checked that neither the
+ * weight now nor the goal is below the healthy range (ConjureOS bug hunt D11,
+ * SW1). The wizard does not ask how tall someone is, so the coach asks.
  */
 export async function applyCoachPlanChange(
   seen: Plan | null,
@@ -671,20 +695,31 @@ export async function applyCoachPlanChange(
   if (change.goalWeightKg != null && Number.isFinite(change.goalWeightKg)) {
     const gw = Math.round(clamp(change.goalWeightKg, 25, 400) * 10) / 10;
     const weights = await repo.listWeights().catch(() => []);
+    const now = latestWeightKg(weights, profile) ?? undefined;
+    const direction = deriveDirection(now, gw);
+    const told = change.heightCm != null && change.heightCm >= 90 && change.heightCm <= 250;
+    const heightCm = told ? change.heightCm : isGiven(profile, "heightCm") ? profile!.heightCm : undefined;
     if (!profile || isAssumedWeight(weights, profile)) {
       notDone.push("There is no weight for you yet to set a goal against.");
+    } else if (rulesOutWeightLoss({ direction, heightCm, weightKg: now, goalWeightKg: gw })) {
+      notDone.push(LOW_WEIGHT_LINE);
     } else if (profile.goalWeightKg === gw) {
       notDone.push(`Your goal weight is already ${fmtWeight(gw, profile.units)}.`);
+    } else if (direction === "lose" && heightCm == null) {
+      notDone.push("A goal to lose weight needs your height first. Tell the coach how tall you are.");
     } else {
-      nextProfile = { ...profile, goalWeightKg: gw, direction: deriveDirection(latestWeightKg(weights, profile)!, gw) };
+      nextProfile = { ...profile, goalWeightKg: gw, direction };
       await persist("your profile", repo.saveProfile(nextProfile));
       if (planTracksFood(plan)) patch.targets = goalsToTargets(recommendGoals(nextProfile));
     }
   }
   if (change.dailyCalories != null && Number.isFinite(change.dailyCalories)) {
-    const cal = clamp(Math.round(change.dailyCalories), 800, 10000);
+    const cal = clamp(Math.round(change.dailyCalories), 0, 10000);
+    const floor = floorFor(profile);
     if (!planTracksFood(plan)) {
       notDone.push("Your plan has no calorie target.");
+    } else if (cal < floor) {
+      notDone.push(underFloorLine(floor));
     } else if (plan.targets?.dailyCalories === cal && !patch.targets) {
       notDone.push(`Your daily calorie target is already ${cal}.`);
     } else {

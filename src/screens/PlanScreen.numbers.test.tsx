@@ -98,3 +98,19 @@ describe("Plan tab number fields", () => {
     expect(saved.program!.benchmarks.map((b) => b.baseline)).toEqual([82.5, 465]);
   });
 });
+
+it("a daily target under the floor is not saved, and says why (ConjureOS bug hunt D11, SW1)", async () => {
+  const p = { ...plan([]), mode: "both", program: undefined, targets: { dailyCalories: 900 } } as unknown as Plan;
+  await (await getRepository()).savePlan(p);
+  const onPlanChange = vi.fn();
+  await show(p, onPlanChange, { ...DEFAULT_PROFILE, given: ["sex"] });
+  await tap("Adjust");
+  await tap("Save targets");
+  expect(document.querySelector("[role=alert]")?.textContent).toMatch(/^The lowest this app sets is 1,200 calories a day/);
+  expect(onPlanChange).not.toHaveBeenCalled();
+  await typeIn(field("Calories"), "1200");
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  await tap("Save targets");
+  await until(() => onPlanChange.mock.calls.length > 0);
+  expect(onPlanChange.mock.calls[0]![0].targets.dailyCalories).toBe(1200);
+});

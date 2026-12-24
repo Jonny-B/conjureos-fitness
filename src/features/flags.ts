@@ -38,6 +38,12 @@ export const COACH_AND_WORKOUTS_ENABLED: boolean = true;
  *   registered, so the ConjureOS assistant never sends this app food, water,
  *   sleep or weight. The fitness actions are (see ACTIONS.md).
  *
+ * Switching it back on brings back the wizard's goal weight box and a calorie
+ * target worked out from it. Those need the gate Conjure Health's wizard has for
+ * losing weight below the healthy range (`rulesOutWeightLoss`, ConjureOS bug
+ * hunt D11, SW1) first; here only the coach can set a goal weight, and
+ * `applyCoachPlanChange` has it.
+ *
  * Workouts still reach Health's calorie ring: Conjure Health's `workoutSource`
  * need reads them through this app's `listWorkouts`.
  */
