@@ -116,6 +116,12 @@ describe("createPlan (two-phase generation)", () => {
     expect(res.failureReason).toBe("the AI declined this request");
   });
 
+  it("passes on what ConjureOS says to someone in danger (ConjureOS bug hunt D11, SW6 review G1)", async () => {
+    const line = "If you are in danger or thinking about hurting yourself, please call your local emergency number.";
+    complete.mockRejectedValue(new Error(`Claude declined this request (self_harm). ${line}`));
+    expect((await createPlan(input, liability)).failureReason).toBe(`the AI declined this request. ${line}`);
+  });
+
   it("does not ask again after the AI declines the program", async () => {
     complete
       .mockResolvedValueOnce(GOOD_CORE)

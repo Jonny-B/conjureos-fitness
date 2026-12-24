@@ -56,6 +56,15 @@ describe("aiErrorMessage", () => {
     expect(aiErrorMessage(Object.assign(new Error("x"), { name: "AIRefusalError" }))).toBe(DECLINED_MESSAGE);
   });
 
+  it("passes on what ConjureOS says to someone in danger, and no advice to reword it (ConjureOS bug hunt D11, SW6 review G1)", () => {
+    const line =
+      "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+    for (const reason of ["Claude declined this request.", "Claude declined this request (self_harm)."])
+      expect(aiErrorMessage(new Error(`${reason} ${line}`))).toBe(`The AI declined to answer that. ${line}`);
+    // Only a refusal carries it.
+    expect(aiErrorMessage(new Error(`ai timeout ${line}`))).not.toContain(line);
+  });
+
   it("words both by the copy rules", () => {
     for (const msg of [RAN_OUT_MESSAGE, DECLINED_MESSAGE]) {
       expect(msg).not.toMatch(/—|\bnow\b|no longer|\byet\b/i);

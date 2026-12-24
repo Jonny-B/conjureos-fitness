@@ -128,6 +128,16 @@ export function isRefusal(err: unknown): boolean {
 }
 
 /**
+ * ConjureOS's sentence for someone who may be in danger, when a refusal carries
+ * it (an older ConjureOS sends none). It is shown in place of any advice to ask
+ * another way: the message declined may have been about hurting themselves.
+ */
+export function dangerLineOf(err: unknown): string | null {
+  if (!isRefusal(err)) return null;
+  return /If you are in danger\b.*/is.exec(err instanceof Error ? err.message : String(err))?.[0].trim() ?? null;
+}
+
+/**
  * Turn a rejected `complete()` into something worth reading.
  *
  * The host rejects with its own reason — "out_of_credits", "rate limit",
@@ -148,7 +158,10 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   // #1159). Matched first: the host's "ran out of room" sentence says "Try
   // again", which nothing below should read as anything else.
   if (isRanOutOfRoom(err)) return RAN_OUT_MESSAGE;
-  if (isRefusal(err)) return DECLINED_MESSAGE;
+  if (isRefusal(err)) {
+    const danger = dangerLineOf(err);
+    return danger ? `The AI declined to answer that. ${danger}` : DECLINED_MESSAGE;
+  }
   // Ordered most-specific first: the proxy's 402/429 bodies mention credits
   // AND limits, so "out of credits" must be decided before the daily cap.
   // Anthropic answers an exhausted account with a 400, not a 402, and the

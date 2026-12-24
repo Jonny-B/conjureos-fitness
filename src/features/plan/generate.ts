@@ -11,7 +11,7 @@
  */
 
 import type { LiabilityAck, Plan, PlanGoal, PlanTargets, WorkoutProgram } from "../../types";
-import { extractJson, isAiAvailable, isRanOutOfRoom, isRefusal } from "../../bridge/ai";
+import { dangerLineOf, extractJson, isAiAvailable, isRanOutOfRoom, isRefusal } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { newId } from "../../data/id";
 import { shiftDate, todayISO } from "../diary";
@@ -356,7 +356,7 @@ export async function regenerateProgram(
  * or a spent cap never reads as the AI being unreachable.
  */
 function aiFailureReason(err: unknown, fallback?: string): string {
-  if (isRefusal(err)) return "the AI declined this request";
+  if (isRefusal(err)) return ["the AI declined this request", dangerLineOf(err)].filter(Boolean).join(". ");
   if (isRanOutOfRoom(err)) return "the AI ran out of room before it answered";
   if (err instanceof Error) return err.message;
   return fallback ?? String(err);
