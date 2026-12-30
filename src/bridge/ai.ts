@@ -138,6 +138,13 @@ export function dangerLineOf(err: unknown): string | null {
 }
 
 /**
+ * What ConjureOS says to an account it turned away (suspended, no invite, or the
+ * Terms to read): written for the person, so it is shown as it is, with no advice
+ * to try again around it.
+ */
+const ACCOUNT_LINE = /^[^{}]*\b(?:support@conjureos\.com|accept the Terms of Service)\b[^{}]*$/i;
+
+/**
  * Turn a rejected `complete()` into something worth reading.
  *
  * The host rejects with its own reason — "out_of_credits", "rate limit",
@@ -162,6 +169,7 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
     const danger = dangerLineOf(err);
     return danger ? `The AI declined to answer that. ${danger}` : DECLINED_MESSAGE;
   }
+  if (ACCOUNT_LINE.test(raw)) return raw;
   // Ordered most-specific first: the proxy's 402/429 bodies mention credits
   // AND limits, so "out of credits" must be decided before the daily cap.
   // Anthropic answers an exhausted account with a 400, not a 402, and the

@@ -65,6 +65,17 @@ describe("aiErrorMessage", () => {
     expect(aiErrorMessage(new Error(`ai timeout ${line}`))).not.toContain(line);
   });
 
+  it("shows what ConjureOS says to an account it turned away as it is (ConjureOS bug hunt D11, SW4)", () => {
+    for (const said of [
+      "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.",
+      "ConjureOS is open by invite, and this account does not have one. Write to support@conjureos.com to ask for one.",
+      "Open ConjureOS to read and accept the Terms of Service, then try again.",
+    ])
+      expect(aiErrorMessage(new Error(said))).toBe(said);
+    // An answer nobody turned into words is not one.
+    expect(aiErrorMessage(new Error('AI proxy request failed (403): {"error":"x","message":"Write to support@conjureos.com."}'))).toMatch(/^The AI didn't answer/);
+  });
+
   it("words both by the copy rules", () => {
     for (const msg of [RAN_OUT_MESSAGE, DECLINED_MESSAGE]) {
       expect(msg).not.toMatch(/—|\bnow\b|no longer|\byet\b/i);
