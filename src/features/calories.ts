@@ -11,6 +11,7 @@
 import type { Profile, WeightEntry, Workout, WorkoutSession } from "../types";
 import { isAiAvailable } from "../bridge/ai";
 import { completeUnderAgreement } from "./aiGate";
+import { todayISO } from "./diary";
 import { DEFAULT_PROFILE } from "../types";
 
 /**
@@ -32,10 +33,20 @@ export function sessionMinutes(session: WorkoutSession): number {
   return sec > 0 ? sec / 60 : 0;
 }
 
+/** Whether a weigh-in is newer than the weight the person typed last. On the same
+ *  day only one known to have been saved later is. */
+export function newerThanTyped({ date, savedAt }: WeightEntry, profile: Profile | null | undefined): boolean {
+  const at = profile?.weightTypedAt;
+  if (!at) return true;
+  const day = todayISO(new Date(at));
+  return date > day || (date === day && savedAt != null && savedAt > at);
+}
+
 /** The weight calories are worked out from: the newest weigh-in (`weights` comes
- *  newest first), else the profile's. */
+ *  newest first) unless one was typed since, else the profile's. */
 export function latestWeightKg(weights: WeightEntry[], profile: Profile | null): number | null {
-  const kg = weights[0]?.weightKg ?? profile?.weightKg;
+  const last = weights[0];
+  const kg = last && newerThanTyped(last, profile) ? last.weightKg : profile?.weightKg;
   return kg != null && kg > 0 ? kg : null;
 }
 

@@ -8,7 +8,7 @@
  */
 
 import type { Plan } from "../../types";
-import { extractJson, isAiAvailable, type ChatMessage } from "../../bridge/ai";
+import { accountLineOf, dangerLineOf, extractJson, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { AiNotAgreedError, completeUnderAgreement, isAiNotAgreed } from "../aiGate";
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 import { todayISO } from "../diary";
@@ -179,7 +179,8 @@ export async function evaluateCheckin(
     if (isAiNotAgreed(err)) throw err;
     keep(collecting);
     await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: answered ? NO_ANSWER : NOT_READ, fromApp: true };
+    const why = dangerLineOf(err) ?? accountLineOf(err);
+    return { reply: answered ? NO_ANSWER : why ? `Your check-in is saved. ${why}` : NOT_READ, fromApp: true };
   }
 }
 

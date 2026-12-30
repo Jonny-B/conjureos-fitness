@@ -414,6 +414,68 @@ describe("an AI error (F29)", () => {
   });
 });
 
+describe("what ConjureOS says in place of an answer (ConjureOS bug hunt D11, review L5 and L6)", () => {
+  const DANGER = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const SUSPENDED = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
+  const TERMS = "Open ConjureOS to read and accept the Terms of Service, then try again.";
+  const ask = async (text: string) => {
+    type(draft(), text);
+    await tap("Send");
+  };
+  const comeBack = async () => {
+    await leave();
+    await openCoach();
+  };
+
+  it("stays with the message for someone in danger, on the way back and after more is said, and never goes to the AI", async () => {
+    complete.mockRejectedValueOnce(new Error(`Claude declined this request (self_harm). ${DANGER}`));
+    await openCoach();
+    await ask("I had a bad day");
+    expect(container.querySelector("[role='alert']")?.textContent).toContain(DANGER);
+    await comeBack();
+    expect(container.textContent).toContain(DANGER);
+    complete.mockResolvedValueOnce("I am here.");
+    await ask("Hello");
+    expect(said("assistant")).toEqual(["I am here."]);
+    expect(container.textContent).toContain(DANGER);
+    await comeBack();
+    expect(container.textContent).toContain(DANGER);
+    expect(JSON.stringify(complete.mock.calls)).not.toMatch(/in danger or thinking|declined/);
+  });
+
+  it("goes once that message is answered", async () => {
+    files["coach-chat.json"] = JSON.stringify([{ role: "user", content: "I had a bad day", said: `The AI declined to answer that. ${DANGER}` }]);
+    complete.mockResolvedValueOnce("I am here.");
+    await openCoach();
+    await tap("Try again");
+    expect(container.textContent).not.toContain(DANGER);
+    expect(chat()).toEqual([{ role: "user", content: "I had a bad day" }, { role: "assistant", content: "I am here." }]);
+  });
+
+  it("offers no Try again to an account that is suspended, and goes when the account is back", async () => {
+    complete.mockRejectedValueOnce(new Error(SUSPENDED));
+    await openCoach();
+    await ask("How am I doing?");
+    for (const back of [false, true]) {
+      if (back) await comeBack();
+      expect(container.textContent).toContain(SUSPENDED);
+      expect(button("Try again")).toBeUndefined();
+    }
+    complete.mockResolvedValueOnce("Well.");
+    await ask("And now?");
+    expect(container.textContent).not.toContain(SUSPENDED);
+    expect(JSON.stringify(chat())).not.toContain("suspended");
+  });
+
+  it("offers Try again to someone who has the Terms to accept", async () => {
+    complete.mockRejectedValueOnce(new Error(TERMS));
+    await openCoach();
+    await ask("How am I doing?");
+    expect(container.textContent).toContain(TERMS);
+    expect(button("Try again")).toBeTruthy();
+  });
+});
+
 it("Leave it as is leaves it, whatever the answer holds, also when asked again", async () => {
   const onPlanChange = vi.fn();
   files["coach-chat.json"] = JSON.stringify([

@@ -149,6 +149,7 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: weightKg ?? base.weightKg,
     ...(weightKg != null ? { placeholderStats: false } : {}),
+    ...(b.weightKg != null ? { weightTypedAt: new Date().toISOString() } : {}),
     goalWeightKg: b.goalWeightKg ?? base.goalWeightKg,
     age: b.age ?? base.age,
     activityLevel: b.activityLevel ?? base.activityLevel,
@@ -702,8 +703,10 @@ export async function applyCoachPlanChange(
     // staying, and it could be asked for again and again.
     const lower = now != null && gw < Math.round(now * 10) / 10;
     const gated = (plan.safety != null && requiresLoggingOnly(plan.safety)) || saysPregnant(plan);
-    const told = change.heightCm != null && change.heightCm >= 90 && change.heightCm <= 250;
-    const heightCm = told ? change.heightCm : isGiven(profile, "heightCm") ? profile!.heightCm : undefined;
+    // The taller of the one they told the coach and the one they gave before: the
+    // range starts at a higher weight for it.
+    const told = change.heightCm != null && change.heightCm >= 90 && change.heightCm <= 250 ? change.heightCm : undefined;
+    const heightCm = Math.max(told ?? 0, isGiven(profile, "heightCm") ? profile!.heightCm : 0) || undefined;
     if (!profile || isAssumedWeight(weights, profile)) {
       notDone.push("There is no weight for you yet to set a goal against.");
     } else if (lower && gated) {

@@ -307,6 +307,16 @@ describe("a check-in nobody read is not said to have been read (bug hunt D8 revi
     expect(await kept()).toEqual(["Any aches? → my knee gave way"]);
   });
 
+  it("someone in danger, or an account ConjureOS turned away, reads what ConjureOS says (ConjureOS bug hunt D11, review L2)", async () => {
+    const danger = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+    const account = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
+    for (const [thrown, line] of [[`Claude declined this request (self_harm). ${danger}`, danger], [account, account]] as const) {
+      complete.mockRejectedValueOnce(new Error(thrown));
+      expect(await evaluateCheckin("day", answers, ctx)).toEqual({ reply: `Your check-in is saved. ${line}`, fromApp: true });
+    }
+    expect(await kept()).toHaveLength(2);
+  });
+
   it("a ConjureOS without AI: the same words", async () => {
     host.ai = false;
     const out = await evaluateCheckin("day", answers, ctx).finally(() => void (host.ai = true));

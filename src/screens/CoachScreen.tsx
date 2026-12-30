@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Plan } from "../types";
-import { aiErrorMessage } from "../bridge/ai";
+import { accountLineOf, aiErrorMessage, dangerLineOf, isShutOut } from "../bridge/ai";
 import { buildCoachContext } from "../features/coach/context";
 import { coachChat } from "../features/coach/coach";
 import { isAiNotAgreed } from "../features/aiGate";
@@ -9,6 +9,7 @@ import type { CoachChatItem, CoachProposal } from "../features/coach/model";
 import {
   DECLINED,
   MAX_PROPOSAL_ROUNDS,
+  answeredAgain,
   askedIn,
   coachTurnInFlight,
   editCoachHistory,
@@ -19,6 +20,7 @@ import {
   settleTold,
   toChatMessages,
   toldNotInPlan,
+  withSaid,
 } from "../features/coach/thread";
 import { findStopSymptoms, inCrisis, soundsWorse, type StopKind } from "../features/safety/symptomKeywords";
 import { saysPregnant } from "../features/safety/intakeGate";
@@ -166,15 +168,22 @@ export function CoachScreen({
         ...(outcome.proposal ? { proposal: outcome.proposal } : {}),
       };
       roundRef.current = outcome.proposal ? roundRef.current + 1 : 0;
-      setMessages((items) => [...(items ?? withUser), assistant]);
+      setMessages((items) => [...answeredAgain(items ?? withUser), assistant]);
       // A chat cleared in Settings meanwhile stays cleared.
-      await editCoachHistory((items) => (items.length ? [...items, assistant] : items));
+      await editCoachHistory((items) => (items.length ? [...answeredAgain(items), assistant] : items));
       return null;
     } catch (err) {
       // Nothing sent, or the answer thrown away: nothing of it is shown or kept.
       if (isAiNotAgreed(err)) return await unkeep();
-      if (stillCollecting(collecting)) await keepOnPlan(text, base);
-      return aiErrorMessage(err, "We couldn’t reach the AI service just now. Try again in a moment.");
+      const why = aiErrorMessage(err, "We couldn’t reach the AI service just now. Try again in a moment.");
+      if (stillCollecting(collecting)) {
+        if (dangerLineOf(err) || accountLineOf(err)) {
+          setMessages((items) => items && withSaid(items, why));
+          await editCoachHistory((items) => withSaid(items, why));
+        }
+        await keepOnPlan(text, base);
+      }
+      return why;
     }
   };
 
@@ -265,6 +274,10 @@ export function CoachScreen({
     );
   }
 
+  const last = messages[messages.length - 1];
+  const unanswered = !busy && last?.role === "user" ? last : null;
+  const why = unanswered?.said ?? failed ?? "Your coach hasn’t answered this yet.";
+
   return (
     <div className="coach-screen">
       <div className="coach-thread">
@@ -292,6 +305,7 @@ export function CoachScreen({
           return (
             <Fragment key={i}>
               {m.content && <div className={`coach-msg ${m.role}`}>{m.content}</div>}
+              {m.said && m !== unanswered && <div className="notice">{m.said}</div>}
               {told?.at === i && <NotInPlan left={told.left} plan={plan} onEditPlan={onEditPlan} onDismiss={settle} />}
               {m.proposal &&
                 (activeProposal ? (
@@ -314,12 +328,14 @@ export function CoachScreen({
           );
         })}
         {busy && <div className="coach-msg assistant typing">…</div>}
-        {!busy && messages[messages.length - 1]?.role === "user" && (
-          <div className="notice coach-unanswered" role="status">
-            <span>{failed ?? "Your coach hasn’t answered this yet."}</span>
-            <button type="button" className="link-btn" onClick={askAgain}>
-              Try again
-            </button>
+        {unanswered && (
+          <div className="notice coach-unanswered" role={failed ? "alert" : "status"}>
+            <span>{why}</span>
+            {!isShutOut(why) && (
+              <button type="button" className="link-btn" onClick={askAgain}>
+                Try again
+              </button>
+            )}
           </div>
         )}
         <div ref={endRef} />

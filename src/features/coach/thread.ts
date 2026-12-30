@@ -5,7 +5,7 @@
  * app chat hub, #513; an anchor app works as any outside app would).
  */
 
-import type { ChatMessage } from "../../bridge/ai";
+import { accountLineOf, type ChatMessage } from "../../bridge/ai";
 import { readJsonToEdit, writeJsonOrThrow } from "../../bridge/vfs";
 import { persistTellingOnce } from "../../data/saveFailure";
 import type { Plan } from "../../types";
@@ -64,6 +64,21 @@ export const settleTold = (items: CoachChatItem[]): CoachChatItem[] =>
   items.map((m, i) =>
     m.role === "user" && !m.settled && toldSafety(m.content, askedIn(items[i - 1])) ? { ...m, settled: true } : m,
   );
+
+/** Keep with the last question what ConjureOS said in place of an answer, so that
+ *  it is still there when the person comes back. */
+export const withSaid = (items: CoachChatItem[], said: string): CoachChatItem[] =>
+  items.map((m, i) => (i === items.length - 1 && m.role === "user" ? { ...m, said } : m));
+
+/** The coach answers: what was said in place of this answer goes, and so does why
+ *  the account was turned away. What was said to someone in danger stays with an
+ *  earlier message. */
+export const answeredAgain = (items: CoachChatItem[]): CoachChatItem[] =>
+  items.map((m, i) => {
+    if (!m.said || (i < items.length - 1 && !accountLineOf(m.said))) return m;
+    const { said: _said, ...rest } = m;
+    return rest;
+  });
 
 async function readThread(): Promise<CoachChatItem[]> {
   const raw = await readJsonToEdit<CoachChatItem[]>(CHAT_PATH);

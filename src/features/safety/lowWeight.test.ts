@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getRepository, __resetRepository } from "../../data/repository";
 import { DEFAULT_GOALS, DEFAULT_PROFILE, type Plan, type Profile } from "../../types";
+import { latestWeightKg } from "../calories";
 import { applyCoachPlanChange, saveTypedTargets, type CoachPlanChange } from "../plan/planService";
 import { inToCm, lbToKg } from "../units";
 import { belowHealthyWeight, GATED_LOSS_LINE, LOW_WEIGHT_LINE, rulesOutWeightLoss } from "./intakeGate";
@@ -102,6 +103,25 @@ describe("a goal weight the coach sets", () => {
     expect(set.done).toEqual(["Goal weight: 55 kg"]);
     expect(set.profile).toEqual({ ...noHeight, goalWeightKg: 55, direction: "lose" });
     expect((await change(noHeight, { goalWeightKg: 66 })).profile.direction).toBe("gain");
+  });
+
+  it("is checked against the taller of the height they told the coach and the one they gave before (review F4)", async () => {
+    expect((await change(tall, { goalWeightKg: 60, heightCm: 170 })).notDone).toEqual([LOW_WEIGHT_LINE]);
+    expect((await change({ ...tall, heightCm: 170 }, { goalWeightKg: 60, heightCm: 200 })).notDone).toEqual([LOW_WEIGHT_LINE]);
+    expect((await change({ ...tall, heightCm: 170 }, { goalWeightKg: 60, heightCm: 172 })).profile.goalWeightKg).toBe(60);
+  });
+
+  it("is set from a weight typed since the last weigh-in (review M1)", async () => {
+    const repo = await getRepository();
+    // 52 kg at 170 cm is too thin to lose weight, and 60 kg is not.
+    const typed: Profile = { ...tall, heightCm: 170, weightKg: 60, weightTypedAt: "2026-12-10T12:00:00.000Z" };
+    await repo.upsertWeight({ date: "2026-10-01", weightKg: 52 });
+    expect((await change(typed, { goalWeightKg: 57 })).profile).toMatchObject({ goalWeightKg: 57, direction: "lose" });
+    // A later weigh-in counts again, and one from that day when it was saved later.
+    expect(latestWeightKg([{ date: "2026-12-11", weightKg: 52 }], typed)).toBe(52);
+    expect(latestWeightKg([{ date: "2026-12-10", weightKg: 52, savedAt: "2026-12-10T12:30:00.000Z" }], typed)).toBe(52);
+    expect(latestWeightKg([{ date: "2026-12-10", weightKg: 52, savedAt: "2026-12-10T11:30:00.000Z" }], typed)).toBe(60);
+    expect(latestWeightKg([{ date: "2026-12-10", weightKg: 52 }], typed)).toBe(60);
   });
 
   it("does not take the end date down with it", async () => {

@@ -181,4 +181,11 @@ describe("what was answered before", () => {
     expect(field("Weight").value).toBe("79");
     expect(plain(await save())).toEqual({ weighedKg: 79 });
   });
+
+  it("a weight typed since the last weigh-in is shown (ConjureOS bug hunt D11, review M1)", async () => {
+    await (await getRepository()).upsertWeight({ date: "2026-07-02", weightKg: 79 });
+    await open({ ...ME, weightTypedAt: "2026-07-05T12:00:00.000Z" });
+    expect(field("Weight").value).toBe(String(ME.weightKg));
+    expect(plain(await save())).toEqual({});
+  });
 });

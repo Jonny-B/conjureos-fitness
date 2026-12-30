@@ -143,6 +143,13 @@ export function dangerLineOf(err: unknown): string | null {
  * to try again around it.
  */
 const ACCOUNT_LINE = /^[^{}]*\b(?:support@conjureos\.com|accept the Terms of Service)\b[^{}]*$/i;
+export const accountLineOf = (err: unknown): string | null => {
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  return ACCOUNT_LINE.test(raw) ? raw : null;
+};
+/** Whether such a line is about an account that is suspended or has no invite:
+ *  asking again gets the same answer. After the Terms are accepted it does not. */
+export const isShutOut = (line: string): boolean => /support@conjureos\.com/i.test(line);
 
 /**
  * Turn a rejected `complete()` into something worth reading.
@@ -169,7 +176,7 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
     const danger = dangerLineOf(err);
     return danger ? `The AI declined to answer that. ${danger}` : DECLINED_MESSAGE;
   }
-  if (ACCOUNT_LINE.test(raw)) return raw;
+  if (accountLineOf(err)) return raw;
   // Ordered most-specific first: the proxy's 402/429 bodies mention credits
   // AND limits, so "out of credits" must be decided before the daily cap.
   // Anthropic answers an exhausted account with a 400, not a 402, and the

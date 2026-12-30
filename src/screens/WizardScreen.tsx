@@ -18,6 +18,7 @@ import { requiresLoggingOnly, resolveSafeMode } from "../features/safety/intakeG
 import { alsoTold, notInPlan, toldSafety } from "../features/safety/toldSafety";
 import { toldAsIf } from "../components/NotInPlan";
 import { activityForDaysPerWeek, daysPerWeekForActivity, deriveDirection, recommendGoals } from "../features/goals";
+import { newerThanTyped } from "../features/calories";
 import { fmtSeconds } from "../features/units";
 import { shiftDate, todayISO } from "../features/diary";
 import { DisclaimerCard, DISCLAIMER_SHORT } from "../components/DisclaimerCard";
@@ -187,7 +188,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const direction: GoalDirection = deriveDirection(weightKg, goalWeightKg);
   // The user's current weight is best represented by their latest weigh-in (a
   // real measurement) over the profile's stored number, so seed from it when
-  // present — but never stomp a value the user has already typed in the wizard.
+  // present and newer than one they typed in an earlier edit — but never stomp a
+  // value the user has already typed in the wizard.
   const weightTouched = useRef(false);
   const [weighedKg, setWeighedKg] = useState<number>();
   useEffect(() => {
@@ -195,7 +197,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     (async () => {
       const repo = await getRepository();
       const ws = await repo.listWeights();
-      if (!alive || !ws.length) return;
+      if (!alive || !ws.length || !newerThanTyped(ws[0]!, profile)) return;
       setWeighedKg(ws[0]!.weightKg);
       if (!weightTouched.current) setWeightKg(ws[0]!.weightKg);
     })();
@@ -757,10 +759,12 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <>
               {preview.usedFallback && (
                 <div className="notice notice-soft">
-                  <span>We used a safe starter plan for now — tweak it or regenerate any time.</span>
-                  {preview.failureReason && (
-                    <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
-                  )}
+                  <div>
+                    We used a safe starter plan for now — tweak it or regenerate any time.
+                    {preview.failureReason && (
+                      <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
+                    )}
+                  </div>
                 </div>
               )}
               {!preview.usedFallback && preview.programFallback && (

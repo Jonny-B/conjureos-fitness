@@ -136,6 +136,9 @@ export interface CoachChatItem {
   answered?: boolean;
   /** On a user item: they said nothing in it has to go into their plan. */
   settled?: boolean;
+  /** On a user item: what ConjureOS said in place of an answer, to someone who may
+   *  be in danger or an account it turned away. For the person, never the AI. */
+  said?: string;
 }
 
 /** A small program change a check-in suggests. Nothing is applied until the

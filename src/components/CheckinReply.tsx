@@ -56,7 +56,7 @@ export function CheckinReply({
     <>
       <div className="coach-reply-card">
         {!outcome.fromApp && <div className="coach-reply-tag">Your coach</div>}
-        <p>{outcome.reply}</p>
+        <p role={outcome.fromApp ? "alert" : undefined}>{outcome.reply}</p>
         {result && (
           <div className={`coach-plan-note${result.changed ? "" : " unchanged"}`} role="status">
             {result.text}
