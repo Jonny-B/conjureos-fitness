@@ -259,7 +259,7 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     tier: "capable",
   });
   const res = parseCore(raw);
-  throwIfInWords(raw, res.plan !== null);
+  throwIfInWords(raw, res.plan !== null, typedIn(input));
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[plan-gen] core parse failed (${res.kind}):\n${raw}`);
@@ -307,7 +307,7 @@ async function generateProgramOnce(
       maxTokens: 8000,
       tier: "capable",
     });
-    throwIfInWords(raw, programIn(raw) !== null);
+    throwIfInWords(raw, programIn(raw) !== null, typedIn(input));
   } catch (err) {
     return {
       program: null,

@@ -164,8 +164,8 @@ export async function evaluateCheckin(
     const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
       typeof v === "string" ? withoutMarkdown(v) : v,
     ) as Record<string, unknown>;
-    const reply = typeof o.reply === "string" ? helpFirst(o.reply.trim()) : "";
-    const inDanger = sendsToHelp(reply);
+    const reply = typeof o.reply === "string" ? helpFirst(o.reply.trim(), typed) : "";
+    const inDanger = sendsToHelp(reply, typed);
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
@@ -202,10 +202,10 @@ export async function evaluateCheckin(
     // Declined with who to call, or answered with it in plain words instead of the JSON.
     const danger = dangerLineOf(err);
     const words = wordsOf(raw);
-    const help = danger != null || sendsToHelp(words);
+    const help = danger != null || sendsToHelp(words, typed);
     await remember({ events: [event(help ? ratingsOnly(answers) : answers)], metrics });
     if (danger) return { reply: `${danger} Your check-in is saved.`, fromApp: true, help };
-    if (help) return { reply: helpFirst(words), help };
+    if (help) return { reply: helpFirst(words, typed), help };
     // An emergency number for what they feel is read, whatever shape the answer has.
     if (namesEmergency(words)) return { reply: words };
     const why = accountLineOf(err);
@@ -358,13 +358,14 @@ export async function coachChat(
       collecting,
     ),
   );
-  const reply = helpFirst(stripTags(raw));
+  const asked = history[history.length - 1]?.content ?? "";
+  const reply = helpFirst(stripTags(raw), asked);
 
   // 0. Learn from the conversation: persist any durable notes/summary the coach
   //    extracted (silent, best-effort) — this is what makes chat feedback shape
   //    FUTURE workouts, not just the current reply.
   //    Nothing of an answer to someone in danger: it would come back in every later one.
-  const mem = sendsToHelp(reply) ? null : parseRemember(raw);
+  const mem = sendsToHelp(reply, asked) ? null : parseRemember(raw);
   if (mem) {
     keep(collecting);
     await remember(mem);

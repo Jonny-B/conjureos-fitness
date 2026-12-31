@@ -412,7 +412,7 @@ Is there someone you trust nearby?`;
   });
 
   // The reviewer's (second look, 2026-12-31): the emergency number is for the chest, and there is no danger from anyone.
-  const CHEST = "Good work today. It is not safe to train through that. Stop, and call your local emergency number if the pressure in your chest comes back.";
+  const CHEST = "I'm glad you told me. It is not safe to train through that. Stop, and call your local emergency number if the pressure in your chest comes back.";
   const FELT = [
     { id: "sleep", question: "How did you sleep?", value: "2/5", scale: 2, metricKey: "sleep" },
     { id: "feel", question: "How are you?", value: "I had some pressure in my chest, it is gone now" },
@@ -434,6 +434,11 @@ Is there someone you trust nearby?`;
   it("the same in the chat: the answer is not touched, and the coach's note of it is kept", async () => {
     complete.mockResolvedValueOnce(`${CHEST}\n<remember>{ "notes": ["had chest pressure once"] }</remember>`);
     expect((await coachChat([{ role: "user", content: FELT[1]!.value }], ctx)).reply).toBe(CHEST);
+    expect((await loadMemory()).notes).toEqual(["had chest pressure once"]);
+    // For someone who is not safe an emergency number is enough: the line comes first, and no note is kept.
+    const said = "If you are in immediate danger, call your local emergency number.";
+    complete.mockResolvedValueOnce(`${said}\n<remember>{ "notes": ["is scared at home"] }</remember>`);
+    expect((await coachChat([{ role: "user", content: WORDS }], ctx)).reply).toBe(`${LINE}\n\n${said}`);
     expect((await loadMemory()).notes).toEqual(["had chest pressure once"]);
   });
 
@@ -462,6 +467,7 @@ Is there someone you trust nearby?`;
     expect((await loadMemory()).notes).toEqual(["hates burpees"]);
   });
 
+  const DANGER_NOW = "If you are in immediate danger, call your local emergency number.";
   const CHECKIN = [
     { id: "sleep", question: "How did you sleep?", value: "2/5", scale: 2, metricKey: "sleep" },
     { id: "feel", question: "How are you?", value: WORDS },
@@ -472,6 +478,8 @@ Is there someone you trust nearby?`;
     ["plain words", () => complete.mockResolvedValueOnce(`I'm glad you told me. ${LINE}`), `${LINE}\n\nI'm glad you told me.`],
     ["JSON cut short after more", () => complete.mockResolvedValueOnce(`{"reply": "I'm glad you told me. ${LINE} Rest`), `${LINE}\n\nI'm glad you told me. Rest`],
     ["JSON cut short", () => complete.mockResolvedValueOnce(`{"reply": "${LINE}`), LINE],
+    ["the JSON, with an emergency number and no more", () => complete.mockResolvedValueOnce(JSON.stringify({ reply: DANGER_NOW, notes: ["is scared at home"], summary: "" })), `${LINE}\n\n${DANGER_NOW}`],
+    ["plain words, with an emergency number and no more", () => complete.mockResolvedValueOnce(DANGER_NOW), `${LINE}\n\n${DANGER_NOW}`],
     ["words before JSON cut short", () => complete.mockResolvedValueOnce(`${LINE}\n\`\`\`json\n{"reply": "Rest`), `${LINE}\n\nRest`],
     ["a refusal", () => complete.mockRejectedValueOnce(new Error(`Claude declined this request (self_harm). ${LINE}`)), `${LINE} Your check-in is saved.`],
   ] as const)("a check-in answered with it in %s: it is shown, and what they typed goes into no later prompt", async (_how, answer, shown) => {
@@ -480,6 +488,7 @@ Is there someone you trust nearby?`;
     expect(said).toMatchObject({ reply: shown, help: true });
     const memory = await loadMemory();
     expect(memory.events.map((e) => e.text)).toEqual(["How did you sleep? → 2/5"]);
+    expect(memory.notes).toEqual([]);
     expect(memory.metrics).toHaveLength(1);
     complete.mockClear().mockResolvedValue("ok");
     await coachChat([{ role: "user", content: "How long should I rest?" }], { ...ctx, memory });

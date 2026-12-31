@@ -108,7 +108,7 @@ it("in the evening's check-in: what they typed is in no later prompt", async () 
 
 it("a symptom in the evening's check-in: the emergency number is read as the coach wrote it, and what they typed stays in the day's log", async () => {
   const day = "2026-08-03";
-  const SAID = "It is not safe to train through that. Stop, and call your local emergency number if the pressure in your chest comes back.";
+  const SAID = "I'm glad you told me. It is not safe to train through that. Stop, and call your local emergency number if the pressure in your chest comes back.";
   const FELT = "I had some pressure in my chest, it is gone now";
   vi.setSystemTime(new Date(`${day}T20:00:00`));
   try {

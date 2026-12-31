@@ -126,6 +126,12 @@ describe("someone who writes in the wizard that they are not safe (ConjureOS liv
     expect(complete).toHaveBeenCalledTimes(3);
     expect(half).toMatchObject({ usedFallback: false, programFallbackReason: SAID });
     expect(half.plan.goalText).toBe(input.goalText);
+    // For someone who is not safe an emergency number is enough, in both halves.
+    complete.mockResolvedValue("If you are in immediate danger, call your local emergency number.");
+    const own = await createPlan(mine, liability);
+    expect(own).toMatchObject({ usedFallback: true, failureReason: LINE });
+    expect(own.plan.goalText).toBeUndefined();
+    expect(await regenerateProgram(mine, half.gen.goals, [])).toEqual({ program: null, reason: LINE, inDanger: true });
   }, 20_000);
 
   it("a plan that came is a plan, whatever they wrote and whatever is in it", async () => {
