@@ -621,6 +621,27 @@ function takeCaller(args: unknown[]): { args: unknown[]; forModel: boolean } {
   return { args: [rest, ...args.slice(1)], forModel: flag !== false };
 }
 
+/** How long an action waits for that. It is on this device already, so this is
+ *  for a host that does not answer. */
+export const LATEST_WAIT_MS = 2_000;
+
+/**
+ * What the person saved on another device is taken in before an action answers
+ * or changes anything: an app that is not on screen does not look for it by
+ * itself (ConjureOS bug hunt d14). What cannot be read in time is left out, and
+ * the action goes by what this device has.
+ */
+async function takeInLatest(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    getRepository()
+      .then((repo) => repo.refresh())
+      .catch(() => undefined),
+    new Promise<void>((done) => (timer = setTimeout(done, LATEST_WAIT_MS))),
+  ]);
+  clearTimeout(timer);
+}
+
 /**
  * Every action refuses while there is no consent to collect health data on
  * file (features/healthConsent.ts), and checks on every call: the actions are
@@ -644,6 +665,7 @@ function requireHealthConsent<H extends Record<string, (...args: never[]) => unk
     out[name] = async (...raw: never[]) => {
       const { args, forModel } = takeCaller(raw);
       if (!(await healthConsentOnFile())) throw new Error(NEEDS_HEALTH_CONSENT);
+      await takeInLatest();
       if (!forModel || !MODEL_READ_ACTIONS.has(name)) return fn(...(args as never[]));
       // A call can land before the gate has read the file (#1156); settle the
       // session first, or stillCollecting refuses an agreement that is in force.

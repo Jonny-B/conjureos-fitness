@@ -407,6 +407,40 @@ describe("the clock (bug hunt D8 F19)", () => {
     expect(s!.durationSec).toBe(95);
   });
 
+  it("a rest ends on time, and is heard, with the app behind Home", async () => {
+    // The phone tells an app behind Home that it is hidden, as a browser tab is
+    // (ConjureOS bug hunt d14). Its clock and its sound go on there.
+    useClock();
+    const heard: number[] = [];
+    const osc = () => ({ frequency: { set value(hz: number) { heard.push(hz); } }, connect: (n: unknown) => n, start() {}, stop() {} });
+    const gain = () => ({ gain: { value: 0, exponentialRampToValueAtTime() {} }, connect: (n: unknown) => n });
+    vi.stubGlobal("AudioContext", function () {
+      return { state: "running", currentTime: 0, destination: {}, createOscillator: osc, createGain: gain, resume() {} };
+    });
+    const turn = (to: "hidden" | "visible") =>
+      act(async () => {
+        Object.defineProperty(document, "visibilityState", { value: to, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    try {
+      await show(circuit(["Squats", [{ reps: 15, durationSec: null, restSec: 60 }, { reps: 15, durationSec: null, restSec: 0 }]]));
+      await tap("Start workout");
+      await tap("Done set");
+      await pass(20);
+      await turn("hidden");
+      await pass(39);
+      expect(heard).not.toContain(880);
+      await pass(1.5);
+      expect(heard.filter((hz) => hz === 880)).toHaveLength(1);
+      await turn("visible");
+      expect(text()).toContain("Set 2 of 2");
+      expect(heard.filter((hz) => hz === 880)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    }
+  });
+
   it("asks for the screen to stay on, again after it slept, and not while paused", async () => {
     const release = vi.fn(async () => {});
     const request = vi.fn(async () => ({ released: false, release }));
