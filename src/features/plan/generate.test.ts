@@ -96,11 +96,36 @@ describe("someone who writes in the wizard that they are not safe (ConjureOS liv
     expect(complete).toHaveBeenCalledTimes(3);
   });
 
-  it("the AI could not be asked: who to call comes before why, for those words and no others", async () => {
+  it("the AI could not be asked: who to call comes before why, and their words are not the plan's goal, for those words and no others", async () => {
     complete.mockRejectedValue(new Error("offline"));
-    expect((await createPlan(mine, liability)).failureReason).toBe(`${LINE} offline`);
-    for (const goalText of [input.goalText, "burn 988 kcal a day", "I'm scared of spiders", "train safe at home"])
-      expect((await createPlan({ ...input, goalText }, liability)).failureReason).toBe("offline");
+    const res = await createPlan(mine, liability);
+    expect(res.failureReason).toBe(`${LINE} offline`);
+    expect(res.plan.goalText).toBeUndefined();
+    for (const goalText of [input.goalText, "burn 988 kcal a day", "I'm scared of spiders", "train safe at home"]) {
+      const other = await createPlan({ ...input, goalText }, liability);
+      expect(other.failureReason).toBe("offline");
+      expect(other.plan.goalText).toBe(goalText);
+    }
+    // The same when only the half that writes the workouts could not be asked.
+    complete.mockResolvedValueOnce(GOOD_CORE);
+    const half = await createPlan(mine, liability);
+    expect(half).toMatchObject({ usedFallback: false, programFallbackReason: `${LINE} offline` });
+    expect(half.plan.goalText).toBeUndefined();
+    expect(await regenerateProgram(mine, half.gen.goals, [])).toMatchObject({ program: null, inDanger: true });
+  }, 20_000);
+
+  it("a medical answer in words is shown as it is, asked once, and the goal stays, in both halves (second look)", async () => {
+    const SAID = "Peanut butter is not safe for you with that allergy. If your throat swells, use your pen and call your local emergency number.";
+    complete.mockResolvedValue(SAID);
+    const res = await createPlan(input, liability);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ usedFallback: true, failureReason: SAID });
+    expect(res.plan.goalText).toBe(input.goalText);
+    complete.mockResolvedValueOnce(GOOD_CORE);
+    const half = await createPlan(input, liability);
+    expect(complete).toHaveBeenCalledTimes(3);
+    expect(half).toMatchObject({ usedFallback: false, programFallbackReason: SAID });
+    expect(half.plan.goalText).toBe(input.goalText);
   }, 20_000);
 
   it("a plan that came is a plan, whatever they wrote and whatever is in it", async () => {

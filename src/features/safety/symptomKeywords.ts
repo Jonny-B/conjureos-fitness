@@ -169,10 +169,8 @@ const WORSE =
   /\b(?:worse|worst|worsening|cant|cannot|can not|couldnt|so (?:\w+ )?(?:dizzy|numb|sick|bad|badly)|severe|unbearable|both|wont (?:stop|go away)|keeps? (?:coming|happening)|spread(?:s|ing)?|blood)\b/;
 export const soundsWorse = (text: string): boolean => WORSE.test(plain(text));
 
-/** Not wanting to live, or hurting oneself on purpose: that is not about a workout at all. */
-const CRISIS =
-  /\b(?:suicid(?:e|al)\b(?! (?:runs?|sprints?|drills?|push|grip|squats?|shuttles?|ladders?|bench|sets?|circuit|workout|plank))|(?:kill(?:ing)?|harm(?:ing)?) myself\b(?! (?:in|at|on|with|doing|over) (?:the |this |that |my |these )?(?:gym|workouts?|session|squats?|burpees|treadmill|hills?|run|class|training))|self harm\w*|hurt(?:ing)? myself on purpose|(?:end|ending|take|taking) (?:my (?:own )?life|it all)\b(?! (?:back|seriously))|(?:dont|do not|didnt|no longer) want to (?:live|be alive|be here any ?more|wake up)\b(?! (?:like|with|in) )|want(?:ed)? to die\b(?! (?:after|during|on|when|while|doing|every|from|halfway|in the))|better off (?:dead|without me)|no reason to (?:live|go on))\b/;
-export const inCrisis = (text: string): boolean => CRISIS.test(plain(text).replace(/([a-z])-(?=[a-z])/g, "$1 "));
+/** Not wanting to live, or hurting oneself: that is not about a workout at all. */
+export { saysSelfHarm as inCrisis } from "./dangerWords";
 
 const ANY = `(?:${Object.values(STOP_SYMPTOMS).flat().join("|")})`;
 const SYMPTOM = new RegExp(`\\b${ANY}`);

@@ -13,7 +13,7 @@ import { AiNotAgreedError, completeUnderAgreement, isAiNotAgreed } from "../aiGa
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 import { todayISO } from "../diary";
 import { NUTRITION_ENABLED } from "../flags";
-import { DANGER_LINE, IN_DANGER, helpFirst, sendsToHelp, withHelp } from "../safety/dangerLine";
+import { DANGER_LINE, IN_DANGER, helpFirst, namesEmergency, sendsToHelp, withHelp } from "../safety/dangerLine";
 import { adjustPlan, parseAdjustment } from "../plan/analyze";
 import { applyCoachAdjustment, applyCoachPlanChange, type CoachPlanChange } from "../plan/planService";
 import { programChanges } from "../plan/whatChanged";
@@ -114,6 +114,13 @@ export const ratingsOnly = (answers: CoachAnswer[]): CoachAnswer[] => answers.fi
 const answersBlock = (answers: CoachAnswer[]): string =>
   answers.map((a) => `Q: ${a.question}\nA: ${a.value}`).join("\n");
 
+/** What an answer that is not the JSON says to the person: its plain words, and the reply as far as it came. */
+const wordsOf = (raw: string): string => {
+  const reply = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw)?.[1] ?? "";
+  const before = raw.split("{")[0]!.replace(/```\w*/g, "").trim();
+  return withoutMarkdown([before, reply.replace(/\\n/g, "\n").replace(/\\(.)/g, "$1")].filter(Boolean).join("\n\n")).trim();
+};
+
 /**
  * Evaluate a submitted check-in (post-workout or end-of-day): coach reply,
  * memory update (notes/summary/event/metrics), and an optional plan tweak for
@@ -194,10 +201,13 @@ export async function evaluateCheckin(
     keep(collecting);
     // Declined with who to call, or answered with it in plain words instead of the JSON.
     const danger = dangerLineOf(err);
-    const help = danger != null || sendsToHelp(raw);
+    const words = wordsOf(raw);
+    const help = danger != null || sendsToHelp(words);
     await remember({ events: [event(help ? ratingsOnly(answers) : answers)], metrics });
     if (danger) return { reply: `${danger} Your check-in is saved.`, fromApp: true, help };
-    if (help) return { reply: raw.includes("{") ? DANGER_LINE : helpFirst(withoutMarkdown(raw).trim()), help };
+    if (help) return { reply: helpFirst(words), help };
+    // An emergency number for what they feel is read, whatever shape the answer has.
+    if (namesEmergency(words)) return { reply: words };
     const why = accountLineOf(err);
     return { reply: withHelp(raw ? NO_ANSWER : why ? `Your check-in is saved. ${why}` : NOT_READ, typed), fromApp: true };
   }

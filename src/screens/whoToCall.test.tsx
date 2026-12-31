@@ -105,3 +105,27 @@ it("in the evening's check-in: what they typed is in no later prompt", async () 
     vi.useRealTimers();
   }
 });
+
+it("a symptom in the evening's check-in: the emergency number is read as the coach wrote it, and what they typed stays in the day's log", async () => {
+  const day = "2026-08-03";
+  const SAID = "It is not safe to train through that. Stop, and call your local emergency number if the pressure in your chest comes back.";
+  const FELT = "I had some pressure in my chest, it is gone now";
+  vi.setSystemTime(new Date(`${day}T20:00:00`));
+  try {
+    complete.mockResolvedValue(JSON.stringify({ reply: SAID, notes: [], summary: "" }));
+    await mount(<DayCheckinSheet date={day} onClose={() => {}} onComplete={() => {}} onPlanChange={() => {}} onEditPlan={() => {}} />);
+    await until(() => expect(document.querySelector("textarea")).not.toBeNull());
+    await tap("4");
+    await write(FELT);
+    await tap("Send to coach");
+    // Chest pressure stops at the notice about symptoms first, as ever.
+    if (button("Send it to the coach")) await tap("Send it to the coach");
+    await until(() => expect(text()).toContain(SAID));
+    await settle();
+    expect(text()).not.toContain("988");
+    expect(JSON.stringify((await (await getRepository()).getDayLog(day))!.checkin!.answers)).toContain(FELT);
+    expect((await buildCoachContext()).rendered).toContain(FELT);
+  } finally {
+    vi.useRealTimers();
+  }
+});

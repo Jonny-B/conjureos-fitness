@@ -128,6 +128,13 @@ export function isRefusal(err: unknown): boolean {
 }
 
 /**
+ * The AI answered in words, not in the shape an app feature asked for, and named an
+ * emergency number: what it wrote is shown as it is, and it is not asked again
+ * (features/safety/dangerLine.ts).
+ */
+export class AIInWordsError extends Error {}
+
+/**
  * ConjureOS's sentence for someone who may be in danger, when a refusal carries
  * it (an older ConjureOS sends none). It is shown in place of any advice to ask
  * another way: the message declined may have been about hurting themselves.

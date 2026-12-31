@@ -11,13 +11,13 @@
  */
 
 import type { LiabilityAck, Plan, PlanGoal, PlanTargets, WorkoutProgram } from "../../types";
-import { dangerLineOf, extractJson, isAiAvailable, isRanOutOfRoom, isRefusal } from "../../bridge/ai";
+import { AIInWordsError, dangerLineOf, extractJson, isAiAvailable, isRanOutOfRoom, isRefusal } from "../../bridge/ai";
 import { completeUnderAgreement } from "../aiGate";
 import { newId } from "../../data/id";
 import { shiftDate, todayISO } from "../diary";
 import { deriveDirection, macrosForCalories } from "../goals";
 import { fmtHeight, kgToLb } from "../units";
-import { DANGER_LINE, IN_DANGER, throwIfInDanger, withHelp } from "../safety/dangerLine";
+import { DANGER_LINE, IN_DANGER, startsWithHelp, throwIfInWords, withHelp } from "../safety/dangerLine";
 import { movementsExcludedFor } from "../safety/injuryExclusions";
 import { rulesOutWeightLoss } from "../safety/intakeGate";
 import type { GeneratedGoal, GeneratedPlan, PlanInput } from "./model";
@@ -259,7 +259,7 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     tier: "capable",
   });
   const res = parseCore(raw);
-  throwIfInDanger(raw, res.plan !== null);
+  throwIfInWords(raw, res.plan !== null);
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[plan-gen] core parse failed (${res.kind}):\n${raw}`);
@@ -307,12 +307,12 @@ async function generateProgramOnce(
       maxTokens: 8000,
       tier: "capable",
     });
-    throwIfInDanger(raw, programIn(raw) !== null);
+    throwIfInWords(raw, programIn(raw) !== null);
   } catch (err) {
     return {
       program: null,
       reason: aiFailureReason(err, "the AI was unreachable"),
-      declined: isRefusal(err),
+      declined: isRefusal(err) || err instanceof AIInWordsError,
     };
   }
   let json: unknown;
@@ -364,12 +364,12 @@ export async function regenerateProgram(
       if (res.declined) break;
     }
   }
-  return { program: null, reason: reason && withHelp(reason, typedIn(input)), inDanger: saysWhoToCall(reason) };
+  const said = reason && withHelp(reason, typedIn(input));
+  return { program: null, reason: said, inDanger: startsWithHelp(said) };
 }
 
 /** What the person typed that goes with a plan. */
 const typedIn = (input: PlanInput): string => `${input.goalText}\n${input.equipment ?? ""}`;
-const saysWhoToCall = (reason?: string): boolean => Boolean(reason?.startsWith("If you are in danger"));
 
 /**
  * Why an AI call failed, as the review's "Why" line reads it. ConjureOS's two
@@ -545,7 +545,7 @@ export async function createPlan(
       } catch (err) {
         lastError = aiFailureReason(err);
         // A refusal answers the same way every time; asking again only waits.
-        if (isRefusal(err)) break;
+        if (isRefusal(err) || err instanceof AIInWordsError) break;
       }
     }
   }
@@ -555,6 +555,6 @@ export async function createPlan(
   const gen = withTarget(fallbackPlan(input.mode, input));
   const failureReason = withHelp(lastError ?? (lastReasons.length ? lastReasons.join("; ") : "unknown"), typedIn(input));
   // What someone in danger wrote is not the goal of the plan they are left with.
-  const kept = saysWhoToCall(lastError) ? { ...input, goalText: "" } : input;
+  const kept = startsWithHelp(failureReason) ? { ...input, goalText: "" } : input;
   return { plan: buildPlan(gen, kept, liability), gen, usedFallback: true, failureReason };
 }
