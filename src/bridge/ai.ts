@@ -173,8 +173,7 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   // again", which nothing below should read as anything else.
   if (isRanOutOfRoom(err)) return RAN_OUT_MESSAGE;
   if (isRefusal(err)) {
-    const danger = dangerLineOf(err);
-    return danger ? `The AI declined to answer that. ${danger}` : DECLINED_MESSAGE;
+    return dangerLineOf(err) ?? DECLINED_MESSAGE;
   }
   if (accountLineOf(err)) return raw;
   // Ordered most-specific first: the proxy's 402/429 bodies mention credits

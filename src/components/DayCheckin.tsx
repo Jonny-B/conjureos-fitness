@@ -4,7 +4,7 @@ import { getRepository } from "../data/repository";
 import { persist } from "../data/saveFailure";
 import { buildDayView } from "../features/diary";
 import { buildCoachContext } from "../features/coach/context";
-import { evaluateCheckin } from "../features/coach/coach";
+import { evaluateCheckin, ratingsOnly } from "../features/coach/coach";
 import { dayQuestions } from "../features/coach/questions";
 import type { CoachAnswer, CoachContext, CoachOutcome, CoachQuestion } from "../features/coach/model";
 import { CheckinReply } from "./CheckinReply";
@@ -96,13 +96,16 @@ export function DayCheckinSheet({
     setSent(answers);
     try {
       const repo = await getRepository();
-      await persist(
-        "your check-in",
-        repo.saveDayLog(date, {
-          checkin: { at: new Date().toISOString(), answers: answers.map((a) => ({ question: a.question, answer: a.value })) },
-        }),
-      );
-      setOutcome(await evaluateCheckin("day", answers, ctx));
+      const at = new Date().toISOString();
+      const save = (kept: CoachAnswer[]) =>
+        persist(
+          "your check-in",
+          repo.saveDayLog(date, { checkin: { at, answers: kept.map((a) => ({ question: a.question, answer: a.value })) } }),
+        );
+      await save(answers);
+      const said = await evaluateCheckin("day", answers, ctx);
+      setOutcome(said);
+      if (said.help) await save(ratingsOnly(answers));
       onComplete();
     } catch {
       onClose();

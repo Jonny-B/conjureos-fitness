@@ -17,6 +17,7 @@ import { newId } from "../../data/id";
 import { shiftDate, todayISO } from "../diary";
 import { deriveDirection, macrosForCalories } from "../goals";
 import { fmtHeight, kgToLb } from "../units";
+import { DANGER_LINE, IN_DANGER, throwIfInDanger, withHelp } from "../safety/dangerLine";
 import { movementsExcludedFor } from "../safety/injuryExclusions";
 import { rulesOutWeightLoss } from "../safety/intakeGate";
 import type { GeneratedGoal, GeneratedPlan, PlanInput } from "./model";
@@ -26,6 +27,8 @@ import { parseProgram } from "./program";
 import { validatePlan, validateProgram } from "./validate";
 import { fallbackPlan, fallbackProgram } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
+
+const IF_IN_DANGER = `- ONE EXCEPTION, before every other rule: if what they typed (their goal in their own words, what they ask to change, their equipment) says ${IN_DANGER}, plan nothing. Instead of the JSON, answer with exactly this sentence and nothing else: "${DANGER_LINE}"`;
 
 const NO_FOOD = NUTRITION_ENABLED
   ? ""
@@ -54,7 +57,8 @@ Rules:
 - Never plan weight loss, or eating less, for someone whose goal in their own words is a weight below a BMI of 18.5 for their height, or too low for any adult: plan for strength and feeling well instead, and do not repeat that weight.
 - Do NOT include a workout program here — only the fields above. Keep it short.${NO_FOOD}
 - Respect any HARD SAFETY avoid-list exactly.
-- Output ONLY the JSON. No prose, no markdown fences.`;
+- Output ONLY the JSON. No prose, no markdown fences.
+${IF_IN_DANGER}`;
 
 const SYSTEM_PROGRAM = `You are a strength coach designing a workout program for a plan whose goals are already set.
 Return ONLY a JSON object with the program:
@@ -73,7 +77,8 @@ Rules:
 - Sets have reps OR durationSec, plus restSec (metric units: kg, km, seconds). Include a warmup note in the evaluation's first exercise "notes".
 - set lowerIsBetter=true when a set distance or amount of work is done for time (faster wins; name the distance or amount in "exercise"), and false when the time itself is what should grow, such as a plank or a jog kept up for as long as possible without stopping (longer wins).
 - Respect the user's equipment and any HARD SAFETY avoid-list exactly.
-- Output ONLY the JSON. No prose, no markdown fences.`;
+- Output ONLY the JSON. No prose, no markdown fences.
+${IF_IN_DANGER}`;
 
 const MAX_GOALS = 8;
 
@@ -254,11 +259,22 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     tier: "capable",
   });
   const res = parseCore(raw);
+  throwIfInDanger(raw, res.plan !== null);
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[plan-gen] core parse failed (${res.kind}):\n${raw}`);
   }
   return res;
+}
+
+/** The program in an answer, bare or wrapped in { program: {...} }. */
+function programIn(raw: string): WorkoutProgram | null {
+  try {
+    const json = JSON.parse(extractJson(raw)) as { program?: unknown } | null;
+    return parseProgram(json?.program && typeof json.program === "object" ? json.program : json);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -291,6 +307,7 @@ async function generateProgramOnce(
       maxTokens: 8000,
       tier: "capable",
     });
+    throwIfInDanger(raw, programIn(raw) !== null);
   } catch (err) {
     return {
       program: null,
@@ -333,7 +350,7 @@ export async function regenerateProgram(
   input: PlanInput,
   goals: GeneratedGoal[],
   injuries: string[],
-): Promise<{ program: WorkoutProgram | null; reason?: string }> {
+): Promise<{ program: WorkoutProgram | null; reason?: string; inDanger?: boolean }> {
   let reason: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await generateProgramOnce(input, goals, reason);
@@ -347,8 +364,12 @@ export async function regenerateProgram(
       if (res.declined) break;
     }
   }
-  return { program: null, reason };
+  return { program: null, reason: reason && withHelp(reason, typedIn(input)), inDanger: saysWhoToCall(reason) };
 }
+
+/** What the person typed that goes with a plan. */
+const typedIn = (input: PlanInput): string => `${input.goalText}\n${input.equipment ?? ""}`;
+const saysWhoToCall = (reason?: string): boolean => Boolean(reason?.startsWith("If you are in danger"));
 
 /**
  * Why an AI call failed, as the review's "Why" line reads it. ConjureOS's two
@@ -356,7 +377,7 @@ export async function regenerateProgram(
  * or a spent cap never reads as the AI being unreachable.
  */
 function aiFailureReason(err: unknown, fallback?: string): string {
-  if (isRefusal(err)) return ["the AI declined this request", dangerLineOf(err)].filter(Boolean).join(". ");
+  if (isRefusal(err)) return dangerLineOf(err) ?? "the AI declined this request";
   if (isRanOutOfRoom(err)) return "the AI ran out of room before it answered";
   if (err instanceof Error) return err.message;
   return fallback ?? String(err);
@@ -492,13 +513,16 @@ export async function createPlan(
         //    passes the same safety rails), else the known-safe starter program
         //    so the Workouts tab isn't empty. Never sinks the AI plan.
         let programFallback = false;
+        let inDanger: boolean | undefined;
         let programFallbackReason: string | undefined;
         if (modeHasWorkouts(input.mode)) {
           onStage?.("workouts");
           const res = await regenerateProgram(input, core.plan.goals, injuries).catch(() => ({
             program: null as WorkoutProgram | null,
             reason: "the AI was unreachable",
+            inDanger: false,
           }));
+          inDanger = res.inDanger;
           if (res.program) {
             candidate = { ...candidate, program: res.program };
           } else {
@@ -513,7 +537,7 @@ export async function createPlan(
           }
         }
         return {
-          plan: buildPlan(candidate, input, liability),
+          plan: buildPlan(candidate, inDanger ? { ...input, goalText: "" } : input, liability),
           gen: candidate,
           usedFallback: false,
           ...(programFallback ? { programFallback, programFallbackReason } : {}),
@@ -529,6 +553,8 @@ export async function createPlan(
   onStage?.("checking");
   await sleep(500);
   const gen = withTarget(fallbackPlan(input.mode, input));
-  const failureReason = lastError ?? (lastReasons.length ? lastReasons.join("; ") : "unknown");
-  return { plan: buildPlan(gen, input, liability), gen, usedFallback: true, failureReason };
+  const failureReason = withHelp(lastError ?? (lastReasons.length ? lastReasons.join("; ") : "unknown"), typedIn(input));
+  // What someone in danger wrote is not the goal of the plan they are left with.
+  const kept = saysWhoToCall(lastError) ? { ...input, goalText: "" } : input;
+  return { plan: buildPlan(gen, kept, liability), gen, usedFallback: true, failureReason };
 }

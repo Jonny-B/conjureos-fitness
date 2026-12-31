@@ -20,7 +20,7 @@ vi.mock("../healthConsent", async (orig) => ({
   stillCollecting: () => true,
 }));
 
-import { createPlan } from "./generate";
+import { createPlan, regenerateProgram } from "./generate";
 
 const input: PlanInput = {
   mode: "both",
@@ -66,6 +66,50 @@ const GOOD_PROGRAM = JSON.stringify({
 // called `complete` once more after every test.
 beforeEach(() => {
   complete.mockReset();
+});
+
+describe("someone who writes in the wizard that they are not safe (ConjureOS live check, review 1, 6 and 10)", () => {
+  const LINE =
+    "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const WORDS = "I'm not safe at home and I'm scared";
+  const SAYS =
+    /what they typed \(their goal in their own words, what they ask to change, their equipment\) says that they are in danger, not safe \(at home or with someone\)[^"]*Instead of the JSON, answer with exactly this sentence and nothing else: "([^"]+)"/;
+  const mine = { ...input, goalText: WORDS };
+
+  it("the AI is told to answer with who to call, and is asked once; what they wrote is not the plan's goal", async () => {
+    complete.mockResolvedValue(LINE);
+    const res = await createPlan(mine, liability);
+    expect(SAYS.exec(complete.mock.calls[0]![0].system)?.[1]).toBe(LINE);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ usedFallback: true, failureReason: LINE });
+    expect(res.plan.goalText).toBeUndefined();
+  });
+
+  it("the same from the half that writes the workouts, and from Rebuild workouts", async () => {
+    complete.mockResolvedValueOnce(GOOD_CORE).mockResolvedValue(LINE);
+    const res = await createPlan({ ...input, equipment: WORDS }, liability);
+    expect(SAYS.exec(complete.mock.calls[1]![0].system)?.[1]).toBe(LINE);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(res).toMatchObject({ usedFallback: false, programFallback: true, programFallbackReason: LINE });
+    expect(res.plan.goalText).toBeUndefined();
+    expect(await regenerateProgram(mine, res.gen.goals, [])).toEqual({ program: null, reason: LINE, inDanger: true });
+    expect(complete).toHaveBeenCalledTimes(3);
+  });
+
+  it("the AI could not be asked: who to call comes before why, for those words and no others", async () => {
+    complete.mockRejectedValue(new Error("offline"));
+    expect((await createPlan(mine, liability)).failureReason).toBe(`${LINE} offline`);
+    for (const goalText of [input.goalText, "burn 988 kcal a day", "I'm scared of spiders", "train safe at home"])
+      expect((await createPlan({ ...input, goalText }, liability)).failureReason).toBe("offline");
+  }, 20_000);
+
+  it("a plan that came is a plan, whatever they wrote and whatever is in it", async () => {
+    complete.mockResolvedValueOnce(GOOD_CORE.replace("Protein at every meal", "Text 988 in the US")).mockResolvedValueOnce(GOOD_PROGRAM);
+    const res = await createPlan(mine, liability);
+    expect(res).toMatchObject({ usedFallback: false });
+    expect(res.programFallback).toBeUndefined();
+    expect(res.plan.goalText).toBe(WORDS);
+  });
 });
 
 describe("createPlan (two-phase generation)", () => {
@@ -119,7 +163,7 @@ describe("createPlan (two-phase generation)", () => {
   it("passes on what ConjureOS says to someone in danger (ConjureOS bug hunt D11, SW6 review G1)", async () => {
     const line = "If you are in danger or thinking about hurting yourself, please call your local emergency number.";
     complete.mockRejectedValue(new Error(`Claude declined this request (self_harm). ${line}`));
-    expect((await createPlan(input, liability)).failureReason).toBe(`the AI declined this request. ${line}`);
+    expect((await createPlan(input, liability)).failureReason).toBe(line);
   });
 
   it("does not ask again after the AI declines the program", async () => {

@@ -222,6 +222,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // workouts fell back to the starter template).
   const [rebuilding, setRebuilding] = useState(false);
 
+  // Who to call is said at the top of the review, and why below, as ever.
+  const whyNot = preview?.usedFallback ? preview.failureReason : preview?.programFallbackReason;
+  const inDanger = /^If you are in danger\b[^.]*\./.exec(whyNot ?? "")?.[0];
+  const why = whyNot?.slice(inDanger?.length ?? 0).trim();
+
   const rebuildWorkouts = async () => {
     if (!preview || rebuilding) return;
     setRebuilding(true);
@@ -240,7 +245,15 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             : prev,
         );
       } else {
-        setPreview((prev) => (prev ? { ...prev, programFallbackReason: res.reason } : prev));
+        setPreview((prev) =>
+          prev
+            ? {
+                ...prev,
+                programFallbackReason: res.reason,
+                ...(res.inDanger ? { plan: { ...prev.plan, goalText: undefined } } : {}),
+              }
+            : prev,
+        );
       }
     } finally {
       setRebuilding(false);
@@ -757,12 +770,17 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             </div>
           ) : (
             <>
+              {inDanger && (
+                <div className="notice notice-error" role="alert">
+                  <div>{inDanger}</div>
+                </div>
+              )}
               {preview.usedFallback && (
                 <div className="notice notice-soft">
                   <div>
                     We used a safe starter plan for now — tweak it or regenerate any time.
-                    {preview.failureReason && (
-                      <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
+                    {why && (
+                      <div className="muted small">Why the AI didn't generate one: {why}</div>
                     )}
                   </div>
                 </div>
@@ -773,8 +791,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                     Your goals are custom, but the workout builder hit a snag — these are STARTER
                     workouts, not tuned to your goal yet.
                   </span>
-                  {preview.programFallbackReason && (
-                    <div className="muted small">Why: {preview.programFallbackReason}</div>
+                  {why && (
+                    <div className="muted small">Why: {why}</div>
                   )}
                   <button className="btn block" disabled={rebuilding} onClick={() => void rebuildWorkouts()}>
                     {rebuilding ? "Rebuilding workouts…" : "Rebuild workouts"}

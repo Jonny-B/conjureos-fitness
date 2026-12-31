@@ -60,7 +60,7 @@ describe("aiErrorMessage", () => {
     const line =
       "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
     for (const reason of ["Claude declined this request.", "Claude declined this request (self_harm)."])
-      expect(aiErrorMessage(new Error(`${reason} ${line}`))).toBe(`The AI declined to answer that. ${line}`);
+      expect(aiErrorMessage(new Error(`${reason} ${line}`))).toBe(line);
     // Only a refusal carries it.
     expect(aiErrorMessage(new Error(`ai timeout ${line}`))).not.toContain(line);
   });

@@ -23,6 +23,7 @@ import {
   withSaid,
 } from "../features/coach/thread";
 import { findStopSymptoms, inCrisis, soundsWorse, type StopKind } from "../features/safety/symptomKeywords";
+import { withHelp } from "../features/safety/dangerLine";
 import { saysPregnant } from "../features/safety/intakeGate";
 import { toldSafety } from "../features/safety/toldSafety";
 import { forgetTold, keepTold } from "../features/plan/droppedAnswers";
@@ -183,7 +184,7 @@ export function CoachScreen({
         }
         await keepOnPlan(text, base);
       }
-      return why;
+      return withHelp(why, (question ?? base[base.length - 1])?.content ?? "");
     }
   };
 
@@ -276,7 +277,7 @@ export function CoachScreen({
 
   const last = messages[messages.length - 1];
   const unanswered = !busy && last?.role === "user" ? last : null;
-  const why = unanswered?.said ?? failed ?? "Your coach hasn’t answered this yet.";
+  const why = failed ?? unanswered?.said ?? "Your coach hasn’t answered this yet.";
 
   return (
     <div className="coach-screen">

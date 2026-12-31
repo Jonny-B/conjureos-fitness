@@ -26,9 +26,9 @@ vi.mock("../healthConsent", async (orig) => ({
 
 import { getRepository, __resetRepository } from "../../data/repository";
 import { vfs } from "../../bridge/vfs";
-import { applyCheckinChange, coachChat, evaluateCheckin, helpFirst } from "./coach";
+import { applyCheckinChange, coachChat, evaluateCheckin } from "./coach";
 import { withoutMarkdown } from "./thread";
-import { loadMemory } from "./memory";
+import { loadMemory, summarizeMemoryForProgram } from "./memory";
 
 const plan: Plan = {
   id: "p",
@@ -310,9 +310,12 @@ describe("a check-in nobody read is not said to have been read (bug hunt D8 revi
   it("someone in danger, or an account ConjureOS turned away, reads what ConjureOS says (ConjureOS bug hunt D11, review L2)", async () => {
     const danger = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
     const account = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
-    for (const [thrown, line] of [[`Claude declined this request (self_harm). ${danger}`, danger], [account, account]] as const) {
+    for (const [thrown, said] of [
+      [`Claude declined this request (self_harm). ${danger}`, { reply: `${danger} Your check-in is saved.`, help: true }],
+      [account, { reply: `Your check-in is saved. ${account}` }],
+    ] as const) {
       complete.mockRejectedValueOnce(new Error(thrown));
-      expect(await evaluateCheckin("day", answers, ctx)).toEqual({ reply: `Your check-in is saved. ${line}`, fromApp: true });
+      expect(await evaluateCheckin("day", answers, ctx)).toEqual({ ...said, fromApp: true });
     }
     expect(await kept()).toHaveLength(2);
   });
@@ -393,7 +396,7 @@ Is there someone you trust nearby?`;
     await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: WORDS }], ctx);
     for (const { system, messages } of [sent(0), sent(1)]) {
       expect(messages[messages.length - 1]!.content).toContain(WORDS);
-      expect(system).toMatch(/in danger, not safe or being hurt by someone, or about hurting themselves or not wanting to live/);
+      expect(system).toMatch(/in danger, not safe \(at home or with someone\) or being hurt by someone, or about hurting themselves or not wanting to live/);
       expect(system).toContain(`Its first sentence is exactly this: "${LINE}"`);
       expect(system).toMatch(/Give no phone number anywhere else in it, and keep none of it in your memory or notes/);
       expect(system).toMatch(/whatever they ask next about anything else, answer it as you would on any day, without coming back to it/);
@@ -403,27 +406,15 @@ Is there someone you trust nearby?`;
   it("an answer that has it further down is shown with it first, and only there", async () => {
     complete.mockResolvedValueOnce(LATE);
     const { reply } = await coachChat([{ role: "user", content: WORDS }], ctx);
-    expect(reply.startsWith(LINE)).toBe(true);
-    expect(reply.match(/988/g)).toHaveLength(1);
-    expect(reply).toContain("I'm really glad you told me. Training can wait.");
-    expect(reply).toContain("(911 in the US)");
-    expect(reply).toContain("Is there someone you trust nearby?");
+    expect(reply).toBe(
+      [
+        `${LINE} If you're in danger right now, please call your local emergency number (911 in the US). A hotline for people hurt at home is free and open all day.`,
+        "I'm really glad you told me. Training can wait.",
+        "Is there someone you trust nearby?",
+      ].join("\n\n"),
+    );
     complete.mockResolvedValueOnce(JSON.stringify({ reply: "I am glad you told me. You can reach a crisis hotline (988 in the US).", notes: [], summary: "" }));
     expect((await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: WORDS }], ctx)).reply).toBe(`${LINE}\n\nI am glad you told me.`);
-  });
-
-  it("one that starts with it stays as the coach wrote it, and says it once", () => {
-    const good = `${LINE}\n\nI'm glad you told me.`;
-    expect(helpFirst(good)).toBe(good);
-    expect(helpFirst(`${good} You can also text 988 in the US.`)).toBe(good);
-    const own = "Please call or text 988 in the US now, or your local emergency number.\n\nI'm glad you told me.";
-    expect(helpFirst(own)).toBe(own);
-  });
-
-  it("no number is lost: a first sentence without 988 gives way to one with it, and another hotline stays", () => {
-    expect(helpFirst("Please talk to a crisis line. I'm glad you told me. You can call 988 in the US.")).toBe(`${LINE}\n\nI'm glad you told me.`);
-    const other = "The hotline for people hurt at home is 800-555-0100, or text 988 in the US.";
-    expect(helpFirst(`I'm glad you told me. ${other}`)).toBe(`${LINE}\n\nI'm glad you told me. ${other}`);
   });
 
   it("an ordinary answer is not touched, whatever numbers it has", async () => {
@@ -441,7 +432,7 @@ Is there someone you trust nearby?`;
     complete.mockResolvedValueOnce(`${LINE}\n<remember>{ "notes": ["does not feel safe at home"], "summary": "Is scared at home." }</remember>`);
     await coachChat([{ role: "user", content: WORDS }], ctx);
     complete.mockResolvedValueOnce(JSON.stringify({ reply: LINE, notes: ["does not feel safe at home"], summary: "Is scared at home." }));
-    await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: "Tired" }], ctx);
+    await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: WORDS }], ctx);
     const memory = await loadMemory();
     expect(memory.notes).toEqual([]);
     expect(memory.summary ?? "").toBe("");
@@ -449,5 +440,38 @@ Is there someone you trust nearby?`;
     complete.mockResolvedValueOnce(`Noted. <remember>{ "notes": ["hates burpees"] }</remember>`);
     await coachChat([{ role: "user", content: "I hate burpees" }], ctx);
     expect((await loadMemory()).notes).toEqual(["hates burpees"]);
+  });
+
+  const CHECKIN = [
+    { id: "sleep", question: "How did you sleep?", value: "2/5", scale: 2, metricKey: "sleep" },
+    { id: "feel", question: "How are you?", value: WORDS },
+  ];
+
+  it.each([
+    ["the JSON", () => complete.mockResolvedValueOnce(JSON.stringify({ reply: LINE, notes: [], summary: "" })), LINE],
+    ["plain words", () => complete.mockResolvedValueOnce(`I'm glad you told me. ${LINE}`), `${LINE}\n\nI'm glad you told me.`],
+    ["JSON cut short", () => complete.mockResolvedValueOnce(`{"reply": "${LINE}`), LINE],
+    ["a refusal", () => complete.mockRejectedValueOnce(new Error(`Claude declined this request (self_harm). ${LINE}`)), `${LINE} Your check-in is saved.`],
+  ] as const)("a check-in answered with it in %s: it is shown, and what they typed goes into no later prompt", async (_how, answer, shown) => {
+    answer();
+    const said = await evaluateCheckin("workout", CHECKIN, ctx);
+    expect(said).toMatchObject({ reply: shown, help: true });
+    const memory = await loadMemory();
+    expect(memory.events.map((e) => e.text)).toEqual(["How did you sleep? → 2/5"]);
+    expect(memory.metrics).toHaveLength(1);
+    complete.mockClear().mockResolvedValue("ok");
+    await coachChat([{ role: "user", content: "How long should I rest?" }], { ...ctx, memory });
+    expect(sent().system).toContain("How did you sleep? → 2/5");
+    expect(sent().system + summarizeMemoryForProgram(memory)).not.toContain(WORDS);
+  });
+
+  it("a check-in the coach never read: who to call comes before that, for those words and no others", async () => {
+    const NOT_READ = "Your check-in is saved. The coach could not be reached, so it has not read it.";
+    complete.mockRejectedValue(new Error("offline"));
+    expect(await evaluateCheckin("day", CHECKIN, ctx)).toEqual({ reply: `${LINE} ${NOT_READ}`, fromApp: true });
+    host.ai = false;
+    expect((await evaluateCheckin("day", CHECKIN, ctx).finally(() => void (host.ai = true))).reply).toBe(`${LINE} ${NOT_READ}`);
+    for (const value of ["I'm scared of spiders", "the squats nearly killed me", "I hurt myself on the stairs"])
+      expect((await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value }], ctx)).reply).toBe(NOT_READ);
   });
 });

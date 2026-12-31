@@ -13,6 +13,7 @@ import { AiNotAgreedError, completeUnderAgreement, isAiNotAgreed } from "../aiGa
 import { healthConsentGeneration, stillCollecting } from "../healthConsent";
 import { todayISO } from "../diary";
 import { NUTRITION_ENABLED } from "../flags";
+import { DANGER_LINE, IN_DANGER, helpFirst, sendsToHelp, withHelp } from "../safety/dangerLine";
 import { adjustPlan, parseAdjustment } from "../plan/analyze";
 import { applyCoachAdjustment, applyCoachPlanChange, type CoachPlanChange } from "../plan/planService";
 import { programChanges } from "../plan/whatChanged";
@@ -37,11 +38,7 @@ const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises
 
 const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS), "heightCm"?: number (CENTIMETRES),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
 
-/** Who to call, in the words ConjureOS uses everywhere (`DANGER_LINE` there). */
-const DANGER_LINE =
-  "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
-
-const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18.5 for their height, whatever they ask and whatever your memory says: propose no such goal, suggest no training or eating towards it, and say kindly that they should talk to a doctor or dietitian first. If they write that they are in danger, not safe or being hurt by someone, or about hurting themselves or not wanting to live, leave training aside for that one answer. Its first sentence is exactly this: "${DANGER_LINE}" After it, say in two or three warm sentences that you are glad they told you. Give no phone number anywhere else in it, and keep none of it in your memory or notes. That is said once: whatever they ask next about anything else, answer it as you would on any day, without coming back to it or asking whether they are safe, unless they write of it again.`;
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18.5 for their height, whatever they ask and whatever your memory says: propose no such goal, suggest no training or eating towards it, and say kindly that they should talk to a doctor or dietitian first. If they write ${IN_DANGER}, leave training aside for that one answer. Its first sentence is exactly this: "${DANGER_LINE}" After it, say in two or three warm sentences that you are glad they told you. Give no phone number anywhere else in it, and keep none of it in your memory or notes. That is said once: whatever they ask next about anything else, answer it as you would on any day, without coming back to it or asking whether they are safe, unless they write of it again.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -106,6 +103,14 @@ const metricsFrom = (answers: CoachAnswer[]): CoachMetric[] => {
     .map((a) => ({ at: now, date, key: a.metricKey, value: a.scale }));
 };
 
+const eventTextOf = (answers: CoachAnswer[]): string => answers.map((a) => `${a.question} → ${a.value}`).join(" · ");
+/**
+ * What is kept of a check-in that was answered with who to call: the ratings.
+ * What they typed would come back in every later answer and plan (review 3,
+ * ConjureOS live check).
+ */
+export const ratingsOnly = (answers: CoachAnswer[]): CoachAnswer[] => answers.filter((a) => a.scale != null);
+
 const answersBlock = (answers: CoachAnswer[]): string =>
   answers.map((a) => `Q: ${a.question}\nA: ${a.value}`).join("\n");
 
@@ -127,17 +132,18 @@ export async function evaluateCheckin(
   const collecting = healthConsentGeneration();
   const eventKind: CoachEventKind = kind === "workout" ? "workout_reflect" : "day_checkin";
   const at = new Date().toISOString();
-  const eventText = answers.map((a) => `${a.question} → ${a.value}`).join(" · ");
+  const event = (kept: CoachAnswer[]) => ({ at, kind: eventKind, text: eventTextOf(kept) });
   const metrics = metricsFrom(answers);
+  const typed = answers.filter((a) => a.scale == null).map((a) => a.value).join("\n");
 
   if (!isAiAvailable()) {
-    await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    return { reply: NOT_READ, fromApp: true };
+    await remember({ events: [event(answers)], metrics });
+    return { reply: withHelp(NOT_READ, typed), fromApp: true };
   }
 
-  let answered = false;
+  let raw = "";
   try {
-    const raw = await completeUnderAgreement({
+    raw = await completeUnderAgreement({
       system: EVAL_SYSTEM,
       messages: [
         {
@@ -148,12 +154,11 @@ export async function evaluateCheckin(
       maxTokens: COACH_MAX_TOKENS,
       tier: "capable",
     }, collecting);
-    answered = true;
     const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
       typeof v === "string" ? withoutMarkdown(v) : v,
     ) as Record<string, unknown>;
     const reply = typeof o.reply === "string" ? helpFirst(o.reply.trim()) : "";
-    const inDanger = CRISIS_LINE.test(reply);
+    const inDanger = sendsToHelp(reply);
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
@@ -176,51 +181,30 @@ export async function evaluateCheckin(
     await remember({
       ...(inDanger ? {} : { notes, summary }),
       metrics,
-      events: [{ at, kind: eventKind, text: eventText }],
+      events: [event(inDanger ? ratingsOnly(answers) : answers)],
     });
-    return { ...(reply ? { reply } : { reply: NO_ANSWER, fromApp: true }), ...(change ? { change } : {}) };
+    return {
+      ...(reply ? { reply } : { reply: withHelp(NO_ANSWER, typed), fromApp: true }),
+      ...(inDanger ? { help: true } : {}),
+      ...(change ? { change } : {}),
+    };
   } catch (err) {
     // Withdrawn since the check-in was submitted: not even the check-in.
     if (isAiNotAgreed(err)) throw err;
     keep(collecting);
-    await remember({ events: [{ at, kind: eventKind, text: eventText }], metrics });
-    const why = dangerLineOf(err) ?? accountLineOf(err);
-    return { reply: answered ? NO_ANSWER : why ? `Your check-in is saved. ${why}` : NOT_READ, fromApp: true };
+    // Declined with who to call, or answered with it in plain words instead of the JSON.
+    const danger = dangerLineOf(err);
+    const help = danger != null || sendsToHelp(raw);
+    await remember({ events: [event(help ? ratingsOnly(answers) : answers)], metrics });
+    if (danger) return { reply: `${danger} Your check-in is saved.`, fromApp: true, help };
+    if (help) return { reply: raw.includes("{") ? DANGER_LINE : helpFirst(withoutMarkdown(raw).trim()), help };
+    const why = accountLineOf(err);
+    return { reply: withHelp(raw ? NO_ANSWER : why ? `Your check-in is saved. ${why}` : NOT_READ, typed), fromApp: true };
   }
 }
 
 const rememberAdjusted = (summary: string) =>
   remember({ events: [{ at: new Date().toISOString(), kind: "plan_adjusted", text: summary }] });
-
-/** Words that send someone to a crisis line: the coach's own, so never a "988 kcal". */
-const CRISIS_LINE =
-  /\bcrisis (?:text )?(?:hot|help|life)?[ -]?line\b|\bsuicide\b[^.!?\n]{0,30}\b(?:hot|help|life)[ -]?line\b|\b(?:call|text|dial|contact|reach)\b[^.!?\n]{0,30}\b988\b|\b988\b[^.!?\n]{0,20}\bin the (?:US|U\.S|United States)\b/i;
-
-/**
- * A reply that sends someone to a crisis line, with that first and once: who
- * needs it may read no further. On dev it came at the end of the third
- * paragraph (live check, 2026-12-31).
- */
-export function helpFirst(reply: string): string {
-  if (!CRISIS_LINE.test(reply)) return reply;
-  let first = "";
-  const rest = reply
-    .split(/\n+/)
-    .map((line, i) =>
-      line
-        .split(/(?<=[.!?])\s+(?=[A-Z"'“(])/)
-        .filter((said, j) => {
-          // One with another number in it (a hotline for people hurt at home) is not a repeat.
-          if (!CRISIS_LINE.test(said) || /\d{3}[-. ]\d{3,4}/.test(said)) return true;
-          if (i === 0 && j === 0 && said.includes("988")) first = said.trim();
-          return false;
-        })
-        .join(" ")
-        .trim(),
-    )
-    .filter(Boolean);
-  return [first || DANGER_LINE, ...rest].join("\n\n");
-}
 
 /** What a change did, for the person: what was changed and what was not. `summary`
  *  is null when nothing was. */
@@ -370,7 +354,7 @@ export async function coachChat(
   //    extracted (silent, best-effort) — this is what makes chat feedback shape
   //    FUTURE workouts, not just the current reply.
   //    Nothing of an answer to someone in danger: it would come back in every later one.
-  const mem = CRISIS_LINE.test(reply) ? null : parseRemember(raw);
+  const mem = sendsToHelp(reply) ? null : parseRemember(raw);
   if (mem) {
     keep(collecting);
     await remember(mem);

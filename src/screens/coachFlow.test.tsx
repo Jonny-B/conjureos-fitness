@@ -446,6 +446,17 @@ describe("what ConjureOS says in place of an answer (ConjureOS bug hunt D11, rev
     expect(JSON.stringify(conversations)).not.toMatch(/in danger or thinking|declined/);
   });
 
+  it("is there too when the AI could not be asked, for words that say it, and is not kept (live check, review 6)", async () => {
+    complete.mockRejectedValue(new Error("network"));
+    await openCoach();
+    await ask("I'm not safe at home and I'm scared");
+    expect(container.querySelector("[role='alert']")?.textContent).toMatch(/^If you are in danger .* someone you trust\. Couldn't reach the AI/);
+    expect(button("Try again")).toBeDefined();
+    expect(JSON.stringify(chat())).not.toContain("988");
+    await ask("I'm scared of spiders");
+    expect(container.querySelector("[role='alert']")?.textContent).toMatch(/^Couldn't reach the AI/);
+  });
+
   it("goes once that message is answered", async () => {
     files["coach-chat.json"] = JSON.stringify([{ role: "user", content: "I had a bad day", said: `The AI declined to answer that. ${DANGER}` }]);
     complete.mockResolvedValueOnce("I am here.");

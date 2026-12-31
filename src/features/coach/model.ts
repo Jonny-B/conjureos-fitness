@@ -158,6 +158,8 @@ export interface CoachOutcome {
   reply: string;
   /** The reply is the app's own words: the coach said nothing. */
   fromApp?: boolean;
+  /** A check-in that was answered with who to call: what they typed is not kept (coach.ts, `ratingsOnly`). */
+  help?: boolean;
   /** Set when a validated plan adjustment was applied and persisted. */
   planUpdate?: { plan: Plan; summary: string };
   /** Set when the coach wants a change but is ASKING first — the UI renders it
