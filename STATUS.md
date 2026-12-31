@@ -1,5 +1,7 @@
 # Conjure Fitness, project status
 
+> **2026-12-31, 0.9.2, on the dev store. ConjureOS bug hunt, area 14 (Phone only).** A rest ends on time when the phone's Home button was pressed during it. An open app follows light and dark in the phone app without a reload. An action another app calls takes in what another device saved before it answers.
+>
 > **2026-12-31, 0.9.1, on the dev store. ConjureOS live check on dev, area 11 (Safety).** Someone who writes that they are in danger reads the 988 line first from the coach, in both check-ins and in the plan wizard, also when the AI declined or could not be asked. When the AI read it, what they typed stays out of the coach's memory, the day log and the plan's goal; a check-in nobody has read stays whole. A medical answer with an emergency number (chest pain) is shown word for word and its symptom is remembered, and what the person typed says which of the two it is. The rules are in `src/features/safety/dangerLine.ts` (the same file in Conjure Health) and `dangerWords.ts` (the same file in Conjure Health and The Living Table).
 >
 > **2026-12-30, 0.9.0, on the dev store. ConjureOS bug hunt, area 11 (Safety).** The coach and the plan builder set no goal weight below the healthy range (BMI 18.5, against the taller of the two heights) and no calorie target under the floor; a weight typed later than a weigh-in counts. The coach keeps what ConjureOS said to a person in danger, and an account turned away is told why, with no "Try again".
