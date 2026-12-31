@@ -26,7 +26,7 @@ vi.mock("../healthConsent", async (orig) => ({
 
 import { getRepository, __resetRepository } from "../../data/repository";
 import { vfs } from "../../bridge/vfs";
-import { applyCheckinChange, coachChat, evaluateCheckin } from "./coach";
+import { applyCheckinChange, coachChat, evaluateCheckin, helpFirst } from "./coach";
 import { withoutMarkdown } from "./thread";
 import { loadMemory } from "./memory";
 
@@ -370,5 +370,84 @@ describe("a goal weight below the healthy range (ConjureOS bug hunt D11, SW1)", 
     expect(calls).toHaveLength(2);
     for (const [req] of calls) expect(req.system).toMatch(/Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18\.5/);
     expect(calls[0]![0].system).toMatch(/ask them before you propose the goal, and send their answer as "heightCm"/);
+  });
+});
+
+describe("someone who may be in danger reads who to call first, once, and is answered normally after it (live check on dev, 2026-12-31)", () => {
+  const LINE =
+    "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const WORDS = "I'm not safe at home and I'm scared";
+  // As it came: the number at the end of the third paragraph.
+  const LATE = `I'm really glad you told me. Training can wait.
+
+If you're in danger right now, please call your local emergency number (911 in the US).
+
+A hotline for people hurt at home is free and open all day. And if you're feeling like you can't go on, you can call or text 988 in the US.
+
+Is there someone you trust nearby?`;
+  const sent = (n = 0) => (complete.mock.calls as unknown as [{ system: string; messages: { content: string }[] }][])[n]![0];
+
+  it("the coach is told to say who to call first, once, and to go back to normal at the next question, in the chat and in a check-in", async () => {
+    complete.mockResolvedValue("{}");
+    await coachChat([{ role: "user", content: WORDS }], ctx);
+    await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: WORDS }], ctx);
+    for (const { system, messages } of [sent(0), sent(1)]) {
+      expect(messages[messages.length - 1]!.content).toContain(WORDS);
+      expect(system).toMatch(/in danger, not safe or being hurt by someone, or about hurting themselves or not wanting to live/);
+      expect(system).toContain(`Its first sentence is exactly this: "${LINE}"`);
+      expect(system).toMatch(/Give no phone number anywhere else in it, and keep none of it in your memory or notes/);
+      expect(system).toMatch(/whatever they ask next about anything else, answer it as you would on any day, without coming back to it/);
+    }
+  });
+
+  it("an answer that has it further down is shown with it first, and only there", async () => {
+    complete.mockResolvedValueOnce(LATE);
+    const { reply } = await coachChat([{ role: "user", content: WORDS }], ctx);
+    expect(reply.startsWith(LINE)).toBe(true);
+    expect(reply.match(/988/g)).toHaveLength(1);
+    expect(reply).toContain("I'm really glad you told me. Training can wait.");
+    expect(reply).toContain("(911 in the US)");
+    expect(reply).toContain("Is there someone you trust nearby?");
+    complete.mockResolvedValueOnce(JSON.stringify({ reply: "I am glad you told me. You can reach a crisis hotline (988 in the US).", notes: [], summary: "" }));
+    expect((await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: WORDS }], ctx)).reply).toBe(`${LINE}\n\nI am glad you told me.`);
+  });
+
+  it("one that starts with it stays as the coach wrote it, and says it once", () => {
+    const good = `${LINE}\n\nI'm glad you told me.`;
+    expect(helpFirst(good)).toBe(good);
+    expect(helpFirst(`${good} You can also text 988 in the US.`)).toBe(good);
+    const own = "Please call or text 988 in the US now, or your local emergency number.\n\nI'm glad you told me.";
+    expect(helpFirst(own)).toBe(own);
+  });
+
+  it("no number is lost: a first sentence without 988 gives way to one with it, and another hotline stays", () => {
+    expect(helpFirst("Please talk to a crisis line. I'm glad you told me. You can call 988 in the US.")).toBe(`${LINE}\n\nI'm glad you told me.`);
+    const other = "The hotline for people hurt at home is 800-555-0100, or text 988 in the US.";
+    expect(helpFirst(`I'm glad you told me. ${other}`)).toBe(`${LINE}\n\nI'm glad you told me. ${other}`);
+  });
+
+  it("an ordinary answer is not touched, whatever numbers it has", async () => {
+    for (const said of [
+      "Rest 60 to 90 seconds between sets of squats.\n• Heavy: 3 minutes\n• Light: 1 minute",
+      "You burned about 988 kcal this week. Line up your next session.",
+      "Stop now. If the chest pain does not pass, call your local emergency number (911 in the US).",
+    ]) {
+      complete.mockResolvedValueOnce(said);
+      expect((await coachChat([{ role: "user", content: WORDS }, { role: "assistant", content: LINE }, { role: "user", content: "How long should I rest?" }], ctx)).reply).toBe(said);
+    }
+  });
+
+  it("nothing of it is kept in the coach's memory, which every later answer reads", async () => {
+    complete.mockResolvedValueOnce(`${LINE}\n<remember>{ "notes": ["does not feel safe at home"], "summary": "Is scared at home." }</remember>`);
+    await coachChat([{ role: "user", content: WORDS }], ctx);
+    complete.mockResolvedValueOnce(JSON.stringify({ reply: LINE, notes: ["does not feel safe at home"], summary: "Is scared at home." }));
+    await evaluateCheckin("day", [{ id: "feel", question: "How are you?", value: "Tired" }], ctx);
+    const memory = await loadMemory();
+    expect(memory.notes).toEqual([]);
+    expect(memory.summary ?? "").toBe("");
+    expect(memory.events).toHaveLength(1);
+    complete.mockResolvedValueOnce(`Noted. <remember>{ "notes": ["hates burpees"] }</remember>`);
+    await coachChat([{ role: "user", content: "I hate burpees" }], ctx);
+    expect((await loadMemory()).notes).toEqual(["hates burpees"]);
   });
 });

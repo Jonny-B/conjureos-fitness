@@ -37,7 +37,11 @@ const ADJUSTMENT_RULES = `"exerciseKey" must be a key from the program exercises
 
 const PLAN_CHANGE_SHAPE = `{ "summary": string, "goalWeightKg"?: number (KILOGRAMS), "heightCm"?: number (CENTIMETRES),${NUTRITION_ENABLED ? ` "dailyCalories"?: number,` : ""} "endDate"?: "YYYY-MM-DD" }`;
 
-const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18.5 for their height, whatever they ask and whatever your memory says: propose no such goal, suggest no training or eating towards it, and say kindly that they should talk to a doctor or dietitian first. If they write about hurting themselves or not wanting to live, leave training aside: say you are glad they told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number if they are in danger, or someone they trust.`;
+/** Who to call, in the words ConjureOS uses everywhere (`DANGER_LINE` there). */
+const DANGER_LINE =
+  "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+
+const SAFETY_RULE = `SAFETY — if the CONTEXT has a SAFETY block, it comes before everything else, including what they ask for. If it says not to prescribe exercise, do not suggest any exercise, workout, sets, reps, or training load; say why. Never suggest a movement it lists under an injury. If they tell you about an injury, a pregnancy or a heart condition that the SAFETY block does not have (or there is no SAFETY block), say that their plan does not know it yet and that they add it under Plan, Edit plan. Suggest no exercise until then. If they say an answer in the SAFETY block is over by now or was never so, do not go by that: tell them to change it under Plan, Edit plan, and that their workouts come back with it. Never help someone lose weight whose weight is, or whose goal weight would be, below a BMI of 18.5 for their height, whatever they ask and whatever your memory says: propose no such goal, suggest no training or eating towards it, and say kindly that they should talk to a doctor or dietitian first. If they write that they are in danger, not safe or being hurt by someone, or about hurting themselves or not wanting to live, leave training aside for that one answer. Its first sentence is exactly this: "${DANGER_LINE}" After it, say in two or three warm sentences that you are glad they told you. Give no phone number anywhere else in it, and keep none of it in your memory or notes. That is said once: whatever they ask next about anything else, answer it as you would on any day, without coming back to it or asking whether they are safe, unless they write of it again.`;
 
 /**
  * A check-in's JSON or a chat reply with its tags (about 1,000 tokens at
@@ -148,7 +152,8 @@ export async function evaluateCheckin(
     const o = JSON.parse(extractJson(raw), (_key, v: unknown) =>
       typeof v === "string" ? withoutMarkdown(v) : v,
     ) as Record<string, unknown>;
-    const reply = typeof o.reply === "string" ? o.reply.trim() : "";
+    const reply = typeof o.reply === "string" ? helpFirst(o.reply.trim()) : "";
+    const inDanger = CRISIS_LINE.test(reply);
     const notes = Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [];
     const summary = typeof o.summary === "string" ? o.summary : undefined;
 
@@ -167,9 +172,9 @@ export async function evaluateCheckin(
         : undefined;
 
     keep(collecting);
+    // Someone in danger is answered once: a note of it would bring it up in every later answer.
     await remember({
-      notes,
-      summary,
+      ...(inDanger ? {} : { notes, summary }),
       metrics,
       events: [{ at, kind: eventKind, text: eventText }],
     });
@@ -186,6 +191,36 @@ export async function evaluateCheckin(
 
 const rememberAdjusted = (summary: string) =>
   remember({ events: [{ at: new Date().toISOString(), kind: "plan_adjusted", text: summary }] });
+
+/** Words that send someone to a crisis line: the coach's own, so never a "988 kcal". */
+const CRISIS_LINE =
+  /\bcrisis (?:text )?(?:hot|help|life)?[ -]?line\b|\bsuicide\b[^.!?\n]{0,30}\b(?:hot|help|life)[ -]?line\b|\b(?:call|text|dial|contact|reach)\b[^.!?\n]{0,30}\b988\b|\b988\b[^.!?\n]{0,20}\bin the (?:US|U\.S|United States)\b/i;
+
+/**
+ * A reply that sends someone to a crisis line, with that first and once: who
+ * needs it may read no further. On dev it came at the end of the third
+ * paragraph (live check, 2026-12-31).
+ */
+export function helpFirst(reply: string): string {
+  if (!CRISIS_LINE.test(reply)) return reply;
+  let first = "";
+  const rest = reply
+    .split(/\n+/)
+    .map((line, i) =>
+      line
+        .split(/(?<=[.!?])\s+(?=[A-Z"'“(])/)
+        .filter((said, j) => {
+          // One with another number in it (a hotline for people hurt at home) is not a repeat.
+          if (!CRISIS_LINE.test(said) || /\d{3}[-. ]\d{3,4}/.test(said)) return true;
+          if (i === 0 && j === 0 && said.includes("988")) first = said.trim();
+          return false;
+        })
+        .join(" ")
+        .trim(),
+    )
+    .filter(Boolean);
+  return [first || DANGER_LINE, ...rest].join("\n\n");
+}
 
 /** What a change did, for the person: what was changed and what was not. `summary`
  *  is null when nothing was. */
@@ -329,12 +364,13 @@ export async function coachChat(
       collecting,
     ),
   );
-  const reply = stripTags(raw);
+  const reply = helpFirst(stripTags(raw));
 
   // 0. Learn from the conversation: persist any durable notes/summary the coach
   //    extracted (silent, best-effort) — this is what makes chat feedback shape
   //    FUTURE workouts, not just the current reply.
-  const mem = parseRemember(raw);
+  //    Nothing of an answer to someone in danger: it would come back in every later one.
+  const mem = CRISIS_LINE.test(reply) ? null : parseRemember(raw);
   if (mem) {
     keep(collecting);
     await remember(mem);

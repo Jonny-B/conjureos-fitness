@@ -440,7 +440,10 @@ describe("what ConjureOS says in place of an answer (ConjureOS bug hunt D11, rev
     expect(container.textContent).toContain(DANGER);
     await comeBack();
     expect(container.textContent).toContain(DANGER);
-    expect(JSON.stringify(complete.mock.calls)).not.toMatch(/in danger or thinking|declined/);
+    // The coach's own instructions have the same sentence, so what is read here is the conversation it is sent.
+    const conversations = (complete.mock.calls as unknown as [{ messages: unknown }][]).map(([sent]) => sent.messages);
+    expect(conversations).toHaveLength(2);
+    expect(JSON.stringify(conversations)).not.toMatch(/in danger or thinking|declined/);
   });
 
   it("goes once that message is answered", async () => {
